@@ -64,7 +64,9 @@ lean:     {"ok":{"list":[{"int":"3"},{"int":"2"}]}}
 
 | # | Error | Issue | Reported | Status |
 |---|---|---|---|---|
-| 1 to 3 | All three errors across the five units | [tensor-sieve #1](https://github.com/ryanncode/tensor-sieve/issues/1) | 2026-12-07 | Awaiting maintainer feedback |
+| 1 to 3 | All three errors across the five units | [tensor-sieve #1](https://github.com/ryanncode/tensor-sieve/issues/1) | 2026-12-07 | Fixed in [`5c0df2b`](https://github.com/ryanncode/tensor-sieve/commit/5c0df2b6c6693c661f36b9f0c25a5b904f16e04e) (errors 1 and 2) and in krein [`89640b2`](https://github.com/ryanncode/krein/commit/89640b2b2ae219b3987c9285f40c4cb82d306bde) (error 3) |
+
+On 2026-12-13 the maintainer closed the issue as completed and fixed all three errors, crediting the report. Errors 1 and 2 are fixed in the model in `5c0df2b`: `distinctPrimeFactorsFuel` now returns the factors in ascending order, `nextSlice` sorts its result in descending order, and `isEllipticNonsingular` requires a prime `p`. For error 3 the maintainer kept the three extra checks of `MultiplicityWitness.isValid` and added them to Rust's `validate_invariants` in krein `89640b2`, so both sides now reject the same certificates. We still count error 3 as an error of the model, because `isValid` says that it matches `validate_invariants` and at the tested commits it did not. Both commits are on `main` of their repositories. We have not rerun the units on them.
 
 ## Appendix: Reproduction
 
