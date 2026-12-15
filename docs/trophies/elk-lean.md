@@ -93,8 +93,8 @@ We had predicted number 2 before the run. We did not record which of the others 
 | # | Error | Issue | Reported | Status |
 |---|---|---|---|---|
 | 39 | `NaN` after component compaction | [ELK #1249](https://github.com/eclipse-elk/elk/issues/1249) | 2026-12-03 | Fixed in [`01bff50`](https://github.com/eclipse-elk/elk/commit/01bff501159b00654df47b39825f19464d29f515), merged in [ELK pull request #1253](https://github.com/eclipse-elk/elk/pull/1253) on 2026-12-15 |
-| 18 | Overlapping labels | [ELK #1250](https://github.com/eclipse-elk/elk/issues/1250) | 2026-12-03 | Confirmed. Fix proposed in [ELK pull request #1254](https://github.com/eclipse-elk/elk/pull/1254) |
-| 28 | Spacing lost by component compaction | [ELK #1251](https://github.com/eclipse-elk/elk/issues/1251) | 2026-12-03 | Confirmed. Fix proposed in [ELK pull request #1255](https://github.com/eclipse-elk/elk/pull/1255) |
+| 18 | Overlapping labels | [ELK #1250](https://github.com/eclipse-elk/elk/issues/1250) | 2026-12-03 | Confirmed. Fix proposed in [ELK pull request #1254](https://github.com/eclipse-elk/elk/pull/1254), in review since 2026-12-14 |
+| 28 | Spacing lost by component compaction | [ELK #1251](https://github.com/eclipse-elk/elk/issues/1251) | 2026-12-03 | Confirmed. Fix proposed in [ELK pull request #1255](https://github.com/eclipse-elk/elk/pull/1255), in review since 2026-12-14 |
 | 22 | Lines from a box to itself lose their bends | [elk-lean #1](https://github.com/openedges/elk-lean/issues/1) | 2026-12-03 | Fixed in [`a96fd19`](https://github.com/openedges/elk-lean/commit/a96fd199be09b28243dba853dd97b82694039d84) |
 | 27, 29, 30 | Joining of lines, spacing of connection points, stored sides | [elk-lean #2](https://github.com/openedges/elk-lean/issues/2) | 2026-12-03 | Fixed in [`72d8684`](https://github.com/openedges/elk-lean/commit/72d8684099d9060e154f1f986b0b39ad2fe92073) |
 | 13, 16, 17, 24, 25, 26, 31 | Other layouts | [elk-lean #3](https://github.com/openedges/elk-lean/issues/3) | 2026-12-03 | Fixed in [`809c71b`](https://github.com/openedges/elk-lean/commit/809c71ba18d9ba758654fd091da71a1db505f17d) |
@@ -113,6 +113,8 @@ The three ELK issues also suggest a full fix for 18 (`labels.diff`) and partial 
 We also tested each saved `elk-lean` patch alone from a clean checkout of `56a01f0a` (where all 17,784 checks of `lake test` pass): `fix-1.diff` passes 17,784/17,784, `fix-2.diff` passes 17,782 with 2 failing tests that checked the old cached port sides (30), `fix-3.diff` passes 17,781 with 3 stored `box` fixture files (`box_GROUP_MIXED_false`, `box_GROUP_MIXED_true`, `boxgroup`) that recorded the old tie order (26), `fix-4.diff` passes 17,767 with 10 failing tests that expected the old option names, numbers, and repeated options (33, 34, 37), and `fix-helpers.diff` passes 17,784/17,784. On the maintainer's `0cfcf45`, which updates those tests and adds regression cases, 17,822 pass and 0 fail.
 
 We have no change for 1, 2, 4, 5, 7, 8, 9, 10, 12, 23 and 35.
+
+On 2026-12-14 a reviewer commented on both pull requests and requested changes on #1255. The author answered each comment and pushed `bf699af` to #1254 and `457496f7` to #1255. Both commits change comments, the name of one helper and the tests only. Both pull requests are open and wait for the review.
 
 ## How to fix
 

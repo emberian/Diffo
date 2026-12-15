@@ -6,7 +6,7 @@
 
 [FalkorDB](https://github.com/FalkorDB/FalkorDB) is a graph database. Its repository contains the Rust code and, under `proofs/`, Lean models of that code with proofs. Diffo ran 267 tests that call both. The most important result is a bug in the database: when a user's JavaScript function returns a whole number that does not fit into 64 bits, the database stores another number and reports no failure. The model rejects such numbers, and two proved theorems say that the code does too. We count this as an error because the theorems are false about the code. We count four others, two in the model and two where the Rust code looks wrong. All were reproduced with both sides unmodified, without using Diffo. The bug was reported on 2026-12-03 as [FalkorDB #4160](https://github.com/FalkorDB/FalkorDB/issues/4160), and number 4 in the table as [FalkorDB #4161](https://github.com/FalkorDB/FalkorDB/issues/4161). Number 3 was already known to the project. The two errors in the model, numbers 1 and 2, were reported the same day as [FalkorDB #4162](https://github.com/FalkorDB/FalkorDB/issues/4162).
 
-The two errors in the model were fixed on 2026-12-06 in [FalkorDB pull request #4158](https://github.com/FalkorDB/FalkorDB/pull/4158). The other two issues are open without an answer.
+The two errors in the model were fixed on 2026-12-06 in [FalkorDB pull request #4158](https://github.com/FalkorDB/FalkorDB/pull/4158). On 2026-12-09 a maintainer reproduced the other two on Rust `main` and typed them as bugs. They are not fixed yet. A fix for number 4 is in [FalkorDB pull request #4235](https://github.com/FalkorDB/FalkorDB/pull/4235).
 
 | # | Function | Example | Rust | Model | Which side looks wrong |
 |---|---|---|---|---|---|
@@ -56,13 +56,17 @@ On 2026-12-03 we searched all 3,988 issues and pull requests with their comments
 | # | Error | Issue | Reported | Status |
 |---|---|---|---|---|
 | 0 | Integer beyond 64 bits from JavaScript | [FalkorDB #4160](https://github.com/FalkorDB/FalkorDB/issues/4160) | 2026-12-03 | Confirmed on 2026-12-09: a maintainer reproduced it on Rust `main` (`2ad2e04750`) and set the type to Bug. Not fixed yet |
-| 4 | Map with a point under `__proto__` | [FalkorDB #4161](https://github.com/FalkorDB/FalkorDB/issues/4161) | 2026-12-03 | Confirmed on 2026-12-09: a maintainer reproduced it on Rust `main` (`2ad2e04750`) and set the type to Bug. Not fixed yet |
+| 4 | Map with a point under `__proto__` | [FalkorDB #4161](https://github.com/FalkorDB/FalkorDB/issues/4161) | 2026-12-03 | Confirmed on 2026-12-09: a maintainer reproduced it on Rust `main` (`2ad2e04750`) and set the type to Bug. Not fixed yet. A fix is in [FalkorDB pull request #4235](https://github.com/FalkorDB/FalkorDB/pull/4235), approved on 2026-12-13. It is not merged and conflicts with `main`: pull request #4255 deleted the `COVERAGE.tsv` file that it changes |
 | 3 | Wrong bracket in error messages | [FalkorDB #3555](https://github.com/FalkorDB/FalkorDB/issues/3555), not by us | no need | Known before |
 | 1, 2 | The two errors in the model | [FalkorDB #4162](https://github.com/FalkorDB/FalkorDB/issues/4162) | 2026-12-03 | Fixed in [FalkorDB pull request #4158](https://github.com/FalkorDB/FalkorDB/pull/4158), merged on 2026-12-06 as `9123fe3` |
 
 The issue about the model suggests a change for each of the two errors (`fix.diff`). Applied to a clean checkout of `add693e`, the examples in the issue give the same results as Rust, and all 35 proof projects pass `proofs/lean_ci.sh` without a change to any proof.
 
 A maintainer fixed both in the Lean models on 2026-12-06 and agreed that the Rust code was right. `floatLoop` now reads the sign and digits of an exponent after a fraction (theorem `lexNum_frac_exp`), and `fromJs` keeps the first place and the last value of a repeated key (theorem `fromJs_dup_key_last_wins`). We checked `9123fe3` as well: all 35 proof projects pass `proofs/lean_ci.sh`, and `Findings.lean` agrees with Rust on both items. We also wrote and tested fixes for the two Rust errors ([#4160](https://github.com/FalkorDB/FalkorDB/issues/4160) and [#4161](https://github.com/FalkorDB/FalkorDB/issues/4161)) in `fix-4160.diff` and `fix-4161.diff`.
+
+On 2026-12-14 a contributor of FalkorDB reported 32 more places where the Lean models in `proofs/` differ from the Rust code, as [FalkorDB #4253](https://github.com/FalkorDB/FalkorDB/issues/4253). The report says that it used differential auditing as the Diffo paper describes it, and that each harness first had to catch 95% of the errors planted in its model. A maintainer confirmed them as bugs in the Lean models and found no duplicate of ours. [FalkorDB pull request #4255](https://github.com/FalkorDB/FalkorDB/pull/4255) fixed 29 of the 32 on 2026-12-15 in `05f15548`. We did not find these errors and did not reproduce them, so we do not count them.
+
+That pull request also reran the tests of the audit on the corrected models. It attributes 7,158 differences that remain in `fromJs` to error 0 and 19 that remain in `rt` to error 4, so both Rust errors are still on `main`. It leaves 680 differences in `glue` for a cast in the Rust code and names no issue for them.
 
 ## How to fix
 
