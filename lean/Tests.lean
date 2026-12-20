@@ -13,6 +13,7 @@ import Lean
 import Tests.TheoremMap
 import Tests.TheoremAdapter
 import Tests.RoundTrip
+import Tests.Relators
 
 open Diffo Lean
 
