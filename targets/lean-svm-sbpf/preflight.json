@@ -1,0 +1,4 @@
+{
+  "value": {"record": {"text": {"bytes": "b4000000ee0b00009500000000000000"}}},
+  "expected": {"ok": {"bool": true}}
+}

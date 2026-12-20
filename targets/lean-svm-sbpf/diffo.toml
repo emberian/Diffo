@@ -1,0 +1,27 @@
+[original]
+repo = "https://github.com/anza-xyz/sbpf.git"
+tag = "v0.23.0"
+commit = "9476336b901181d68e00c5b38252a15694d4d6aa"
+checkout = "vendor/solana-sbpf"
+build = "./build.sh"
+run = ["rust-driver/target/release/sbpf-v3-driver"]
+
+[lean]
+repo = "https://github.com/aeyakovenko/lean-svm.git"
+commit = "b3780e3da49655e275412826ab3afdefbda2ae26"
+toolchain = "leanprover/lean4:v4.36.0"
+cwd = "lean-adapter"
+build = "./build.sh"
+adapter_build = "lake build diffo-adapter"
+run = ["lean-adapter/.lake/build/bin/diffo-adapter"]
+
+[generators]
+primary = ["python3", "-B", "generator.py"]
+
+[[unit]]
+name = "verify_v3"
+theorem = "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned"
+
+[[unit]]
+name = "exec_v3"
+theorem = "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw"

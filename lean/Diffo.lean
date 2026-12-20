@@ -1,12 +1,16 @@
 import Diffo.Message
 import Diffo.Reply
+import Diffo.Codecs
+import Diffo.MutateGen
+import Diffo.AutoClassify
+import Diffo.Relators
 
 /-!
 # Diffo
 
-The Lean side of Diffo: decoding and encoding the message format, the reply
-helpers, and the helper that turns a theorem's condition into a `rejected`
-answer. See `docs/system-design.md`.
+The Lean side of Diffo implements the message format, typed adapters,
+compiled mutations, theorem classification and compositional relators.
+See `docs/system-design.md`.
 
 `Diffo.Message` holds the tagged values and their strict decoder;
 `Diffo.Reply` the `Observation`, the reply shapes, and `rejectedIf`. Tests

@@ -1,23 +1,60 @@
-info: Metatheory.lean:376:0: 'Metatheory.exhaustive' depends on axioms: [propext, Classical.choice, Quot.sound]
-info: Metatheory.lean:377:0: 'Metatheory.overlap' depends on axioms: [propext, Classical.choice, Quot.sound]
-info: Metatheory.lean:378:0: 'Metatheory.none_redundant' depends on axioms: [propext, Classical.choice, Quot.sound]
-info: Metatheory.lean:379:0: 'Metatheory.violation_is_difference' does not depend on any axioms
-info: Metatheory.lean:380:0: 'Metatheory.agree_on_list_only' depends on axioms: [propext, Classical.choice, Quot.sound]
-info: Metatheory.lean:381:0: 'Metatheory.GroupClaim.broken_iff' depends on axioms: [propext]
-info: Metatheory.lean:382:0: 'Metatheory.group_exhaustive' depends on axioms: [propext, Classical.choice, Quot.sound]
-info: Metatheory.lean:383:0: 'Metatheory.group_overlap' depends on axioms: [propext, Classical.choice, Quot.sound]
-info: Metatheory.lean:384:0: 'Metatheory.toGroup_trueOf' does not depend on any axioms
-info: Metatheory.lean:385:0: 'Metatheory.toGroup_observes' depends on axioms: [propext]
-info: Metatheory.lean:386:0: 'Metatheory.toGroup_holds' depends on axioms: [propext, Quot.sound]
-info: Metatheory.lean:387:0: 'Metatheory.group_none_redundant' depends on axioms: [propext, Classical.choice, Quot.sound]
-info: Metatheory.lean:388:0: 'Metatheory.roundTrip_observes' depends on axioms: [propext]
-info: Metatheory.lean:389:0: 'Metatheory.monotone_observes' depends on axioms: [propext]
-info: Metatheory.lean:390:0: 'Metatheory.reachable_iff' depends on axioms: [propext, Quot.sound]
-info: Metatheory.lean:391:0: 'Metatheory.invariant_trueOf' depends on axioms: [propext, Quot.sound]
-info: Metatheory.lean:392:0: 'Metatheory.invariant_observes' depends on axioms: [propext]
-info: Metatheory.lean:393:0: 'Metatheory.exhaustive_via' depends on axioms: [propext, Classical.choice, Quot.sound]
-info: Metatheory.lean:394:0: 'Metatheory.overlap_via' depends on axioms: [propext, Classical.choice, Quot.sound]
-info: Metatheory.lean:395:0: 'Metatheory.via_same' depends on axioms: [propext, Quot.sound]
-info: Metatheory.lean:396:0: 'Metatheory.agree_via' does not depend on any axioms
+info: Metatheory.lean:1518:0: 'Metatheory.exhaustive' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1519:0: 'Metatheory.overlap' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1520:0: 'Metatheory.none_redundant' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1521:0: 'Metatheory.none_redundant_of_differ' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1522:0: 'Metatheory.violation_is_difference' does not depend on any axioms
+info: Metatheory.lean:1523:0: 'Metatheory.agree_on_list_only' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1524:0: 'Metatheory.GroupClaim.broken_iff' depends on axioms: [propext]
+info: Metatheory.lean:1525:0: 'Metatheory.group_exhaustive' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1526:0: 'Metatheory.group_overlap' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1527:0: 'Metatheory.toGroup_trueOf' does not depend on any axioms
+info: Metatheory.lean:1528:0: 'Metatheory.toGroup_observes' depends on axioms: [propext]
+info: Metatheory.lean:1529:0: 'Metatheory.toGroup_holds' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1530:0: 'Metatheory.group_none_redundant' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1531:0: 'Metatheory.roundTrip_observes' depends on axioms: [propext]
+info: Metatheory.lean:1532:0: 'Metatheory.monotone_observes' depends on axioms: [propext]
+info: Metatheory.lean:1533:0: 'Metatheory.reachable_iff' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1534:0: 'Metatheory.invariant_trueOf' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1535:0: 'Metatheory.invariant_observes' depends on axioms: [propext]
+info: Metatheory.lean:1536:0: 'Metatheory.exhaustive_via' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1537:0: 'Metatheory.overlap_via' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1538:0: 'Metatheory.via_same' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1539:0: 'Metatheory.agree_via' does not depend on any axioms
+info: Metatheory.lean:1540:0: 'Metatheory.PartialDecoder.dom_iff_some' does not depend on any axioms
+info: Metatheory.lean:1541:0: 'Metatheory.PartialDecoder.junk_iff_none' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1542:0: 'Metatheory.PartialRetraction.per_roundtrip' does not depend on any axioms
+info: Metatheory.lean:1543:0: 'Metatheory.PartialGaloisConnection.galoisRel_iff_right' does not depend on any axioms
+info: Metatheory.lean:1544:0: 'Metatheory.PartialGaloisConnection.unit' does not depend on any axioms
+info: Metatheory.lean:1545:0: 'Metatheory.PartialGaloisConnection.unit_galoisRel' does not depend on any axioms
+info: Metatheory.lean:1546:0: 'Metatheory.PartialGaloisConnection.counit' does not depend on any axioms
+info: Metatheory.lean:1547:0: 'Metatheory.PartialGaloisConnection.dom_galoisRel_iff' does not depend on any axioms
+info: Metatheory.lean:1548:0: 'Metatheory.PartialRetraction.toPartialGaloisEquiv' depends on axioms: [propext]
+info: Metatheory.lean:1549:0: 'Metatheory.PartialRetraction.toPartialGaloisEquiv_galoisRel_iff' depends on axioms: [propext]
+info: Metatheory.lean:1550:0: 'Metatheory.Correspondence.input_galois_adj' does not depend on any axioms
+info: Metatheory.lean:1551:0: 'Metatheory.refined_exhaustive_via' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1552:0: 'Metatheory.refined_overlap_via' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1553:0: 'Metatheory.unrepresentedInput_exclusive' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1554:0: 'Metatheory.refined_broken_mono' does not depend on any axioms
+info: Metatheory.lean:1555:0: 'Metatheory.unrepresentedInput_mono' does not depend on any axioms
+info: Metatheory.lean:1556:0: 'Metatheory.leavesOut_via_iff_refined' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1557:0: 'Metatheory.refined_toReason_holdsVia' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1558:0: 'Metatheory.reason_holdsVia_iff_refined' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1559:0: 'Metatheory.refined_iff_reason_of_inputDom' does not depend on any axioms
+info: Metatheory.lean:1560:0: 'Metatheory.refined_iff_reason_of_leftTotal' does not depend on any axioms
+info: Metatheory.lean:1561:0: 'Metatheory.refined_via_same' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1562:0: 'Metatheory.refined_unrepresentedInput_iff_decode_none' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1563:0: 'Metatheory.refined_leavesOut_iff_decode_some' does not depend on any axioms
+info: Metatheory.lean:1564:0: 'Metatheory.refined_unrepresentedInput_iff_not_inDom_galois' depends on axioms: [propext]
+info: Metatheory.lean:1565:0: 'Metatheory.refined_leavesOut_iff_inDom_galois' depends on axioms: [propext]
+info: Metatheory.lean:1566:0: 'Metatheory.refined_none_redundant_represented' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1567:0: 'Metatheory.refined_unrepresentedInput_sole' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1568:0: 'Metatheory.refined_none_redundant' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1569:0: 'Metatheory.kripke_sim_trace_transfer' does not depend on any axioms
+info: Metatheory.lean:1570:0: 'Metatheory.kripke_trace_transfer' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1571:0: 'Metatheory.kripke_trace_agree_of_claims' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1572:0: 'Metatheory.kripke_first_divergence' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1573:0: 'Metatheory.kripke_first_divergence_represented' depends on axioms: [propext, Quot.sound]
+info: Metatheory.lean:1574:0: 'Metatheory.kripke_first_divergence_unrepresented' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: Metatheory.lean:1575:0: 'Metatheory.kripke_of_reachable' depends on axioms: [propext]
 
-Checked on oncology, 2026-12-05, Lean v4.35.0: (cd lean && lake build Metatheory)
+Lean v4.35.0 (cd lean && lake build Metatheory Tests)

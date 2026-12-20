@@ -530,6 +530,300 @@ theorem ledger_malformed_op_localizes_to_step1_unrepresented :
     kripke_first_divergence_unrepresented d (by simp) hjunk
   exact ⟨d, hstep1, hworld1, hreason⟩
 
+/-! ## 4. Two noncanonical list representations of bounded sets -/
+
+/-- Insert `x` into a sorted, duplicate-free list. -/
+def insertSorted (x : Nat) : List Nat → List Nat
+  | [] => [x]
+  | y :: ys =>
+    if x < y then x :: y :: ys
+    else if x == y then y :: ys
+    else y :: insertSorted x ys
+
+/-- Canonicalize a list into a sorted, duplicate-free list (`to_fset`). -/
+def sortDedup : List Nat → List Nat
+  | [] => []
+  | x :: xs => insertSorted x (sortDedup xs)
+
+theorem mem_insertSorted (z x : Nat) (ys : List Nat) :
+    z ∈ insertSorted x ys ↔ z = x ∨ z ∈ ys := by
+  induction ys with
+  | nil => simp [insertSorted]
+  | cons y ys ih =>
+    simp only [insertSorted]
+    split
+    · simp
+    · split
+      · rename_i hlt heq
+        have hxy : x = y := beq_iff_eq.mp heq
+        subst hxy
+        simp only [List.mem_cons]
+        constructor
+        · intro h; exact Or.inr h
+        · rintro (rfl | h); exact Or.inl rfl; exact h
+      · simp only [List.mem_cons, ih]
+        constructor
+        · rintro (rfl | rfl | h)
+          · exact Or.inr (Or.inl rfl)
+          · exact Or.inl rfl
+          · exact Or.inr (Or.inr h)
+        · rintro (rfl | rfl | h)
+          · exact Or.inr (Or.inl rfl)
+          · exact Or.inl rfl
+          · exact Or.inr (Or.inr h)
+
+theorem mem_sortDedup (z : Nat) (xs : List Nat) :
+    z ∈ sortDedup xs ↔ z ∈ xs := by
+  induction xs with
+  | nil => simp [sortDedup]
+  | cons x xs ih =>
+    simp only [sortDedup, mem_insertSorted, ih, List.mem_cons]
+
+/-- Bounded finite-set PER on `List Nat`: two lists are related iff every element
+is `< 10` and they contain the same set of elements. Lists containing elements
+`≥ 10` are outside `inDom` (representation junk!). -/
+def boundedSetPER (xs ys : List Nat) : Prop :=
+  (∀ n, n ∈ xs → n < 10) ∧ (∀ n, n ∈ xs ↔ n ∈ ys)
+
+/-- Both sides identify lists up to permutation and duplication. -/
+def listSetGalois : PartialGaloisEquiv (List Nat) (List Nat) where
+  L_le := boundedSetPER
+  R_le := boundedSetPER
+  L := sortDedup
+  R := List.reverse
+  L_mono xs₁ xs₂ h :=
+    ⟨fun n hn => h.1 n ((mem_sortDedup n xs₁).mp hn),
+     fun n => (mem_sortDedup n xs₁).trans ((h.2 n).trans (mem_sortDedup n xs₂).symm)⟩
+  R_mono ys₁ ys₂ h :=
+    ⟨fun n hn => h.1 n (List.mem_reverse.mp hn),
+     fun n => List.mem_reverse.trans ((h.2 n).trans List.mem_reverse.symm)⟩
+  galois_prop xs ys hdom _ := by
+    obtain ⟨_, hlt, _⟩ := hdom
+    constructor
+    · intro ⟨_, heq⟩
+      exact ⟨hlt, fun n => (mem_sortDedup n xs).symm.trans ((heq n).trans List.mem_reverse.symm)⟩
+    · intro ⟨_, heq⟩
+      exact ⟨fun n hn => hlt n ((mem_sortDedup n xs).mp hn),
+             fun n => (mem_sortDedup n xs).trans ((heq n).trans List.mem_reverse)⟩
+  galois_prop_inv ys xs hdom _ := by
+    obtain ⟨_, hlt, _⟩ := hdom
+    constructor
+    · intro ⟨_, heq⟩
+      exact ⟨hlt, fun n => List.mem_reverse.symm.trans ((heq n).trans (mem_sortDedup n xs).symm)⟩
+    · intro ⟨_, heq⟩
+      exact ⟨fun n hn => hlt n (List.mem_reverse.mp hn),
+             fun n => List.mem_reverse.trans ((heq n).trans (mem_sortDedup n xs))⟩
+
+/-- Both round trips change a list in the represented domain. Only the
+second equality would be required by a strict retraction. -/
+theorem sortDedup_not_retraction_on_unsorted :
+    let xs := [3, 1, 2, 1]
+    listSetGalois.R (listSetGalois.L xs) ≠ xs ∧
+    listSetGalois.L (listSetGalois.R xs) ≠ xs := by
+  constructor <;> decide
+
+/-- Even changing the encoder and decoder cannot recover this correspondence.
+One input relates to two distinct model lists. -/
+theorem listSet_not_partialRetraction (g : PartialRetraction (List Nat) (List Nat)) :
+    ¬ (∀ xs ys, listSetGalois.galoisRel xs ys ↔ g.rel xs ys) := by
+  intro h
+  have h₁ : listSetGalois.galoisRel [1] [1] :=
+    listSetGalois.unit_galoisRel (x₀' := [1]) ⟨by simp, fun _ => Iff.rfl⟩
+  have h₂ : listSetGalois.galoisRel [1] [1, 1] := by
+    have hset : boundedSetPER [1] [1, 1] := by simp [boundedSetPER]
+    exact ⟨⟨[1], hset⟩, hset⟩
+  have heq := g.functional ((h _ _).mp h₁) ((h _ _).mp h₂)
+  cases heq
+
+def maxList : List Nat → Nat
+  | [] => 0
+  | x :: xs => max x (maxList xs)
+
+private theorem le_maxList_of_mem {n : Nat} {xs : List Nat} (h : n ∈ xs) : n ≤ maxList xs := by
+  induction xs with
+  | nil => cases h
+  | cons x xs ih =>
+    simp only [List.mem_cons] at h
+    rcases h with rfl | hmem
+    · exact Nat.le_max_left n (maxList xs)
+    · exact Nat.le_trans (ih hmem) (Nat.le_max_right x (maxList xs))
+
+private theorem maxList_le_of_subset {xs ys : List Nat} (h : ∀ n, n ∈ xs → n ∈ ys) :
+    maxList xs ≤ maxList ys := by
+  induction xs with
+  | nil => exact Nat.zero_le _
+  | cons x xs ih =>
+    exact Nat.max_le.mpr
+      ⟨le_maxList_of_mem (h x (List.mem_cons_self ..)),
+       ih (fun n hn => h n (List.mem_cons_of_mem _ hn))⟩
+
+theorem maxList_respects_setEq {xs ys : List Nat} (h : ∀ n, n ∈ xs ↔ n ∈ ys) :
+    maxList xs = maxList ys :=
+  Nat.le_antisymm
+    (maxList_le_of_subset (fun n hn => (h n).mp hn))
+    (maxList_le_of_subset (fun n hn => (h n).mpr hn))
+
+/-- Identity `PartialGaloisEquiv` on `Nat` with `Eq`. -/
+def natEqGalois : PartialGaloisEquiv Nat Nat where
+  L_le := Eq
+  R_le := Eq
+  L := id
+  R := id
+  L_mono _ _ h := h
+  R_mono _ _ h := h
+  galois_prop _ _ _ _ := Iff.rfl
+  galois_prop_inv _ _ _ _ := Iff.rfl
+
+/-- Transport `maxList` along `listSetGalois.arr natEqGalois` and apply Kappelmann
+Theorem 2 (`galoisRel_arr_iff`). -/
+theorem maxList_galois_transport :
+    Rel.arr listSetGalois.galoisRel natEqGalois.galoisRel
+      maxList (fun s => maxList (listSetGalois.R s)) := by
+  have hL_refl : ∀ x, inDom listSetGalois.L_le x → listSetGalois.L_le x x :=
+    fun _ ⟨_, hlt, _⟩ => ⟨hlt, fun _ => Iff.rfl⟩
+  have hR_refl : ∀ y, inCodom listSetGalois.R_le y → listSetGalois.R_le y y :=
+    fun y ⟨x, hlt, heq⟩ => ⟨fun n hn => hlt n ((heq n).mpr hn), fun _ => Iff.rfl⟩
+  have hf_mono : MonotoneRel listSetGalois.L_le natEqGalois.L_le maxList :=
+    fun _ _ h => maxList_respects_setEq h.2
+  have hg_mono : MonotoneRel listSetGalois.R_le natEqGalois.R_le (fun s => maxList s.reverse) :=
+    fun _ _ h => maxList_respects_setEq (fun n => List.mem_reverse.trans ((h.2 n).trans List.mem_reverse.symm))
+  have hf_dom : inDom (Rel.monotoneFunRel listSetGalois.L_le natEqGalois.L_le) maxList :=
+    ⟨maxList, hf_mono, hf_mono, hf_mono⟩
+  have hg_cod : inCodom (Rel.monotoneFunRel listSetGalois.R_le natEqGalois.R_le)
+      (fun s => maxList (listSetGalois.R s)) :=
+    ⟨fun s => maxList (listSetGalois.R s), hg_mono, hg_mono, hg_mono⟩
+  have hgal : (listSetGalois.toPartialGaloisConnection.arr natEqGalois.toPartialGaloisConnection
+      hL_refl Eq.trans Eq.trans).galoisRel maxList (fun s => maxList (listSetGalois.R s)) := by
+    refine ⟨hg_cod, ?_, hf_mono, ?_⟩
+    · intro x₁ x₂ h
+      exact maxList_respects_setEq fun n =>
+        (h.2 n).trans ((mem_sortDedup n x₂).symm.trans List.mem_reverse.symm)
+    · intro x₁ x₂ h
+      exact maxList_respects_setEq fun n =>
+        List.mem_reverse.trans ((mem_sortDedup n x₁).trans
+          ((h.2 n).trans ((mem_sortDedup n x₂).symm.trans List.mem_reverse.symm)))
+  exact (PartialGaloisConnection.galoisRel_arr_iff
+    listSetGalois.toPartialGaloisConnection natEqGalois.toPartialGaloisConnection
+    hL_refl hR_refl Eq.trans Eq.trans hf_dom hg_cod).mp hgal
+
+/-- `RefinedReason` over `listSetGalois.toCorrespondence natEqGalois`:
+- `[3, 12, 1]` is outside `inDom boundedSetPER` → `unrepresentedInput`!
+- `[]` is inside `inDom boundedSetPER` → `leavesOut` (for claim requiring `s ≠ []`)! -/
+def nonEmptyMaxClaim : Claim (List Nat) Nat where
+  pre s _ := s ≠ []
+  post s y := y = maxList s.reverse
+
+theorem listSet_junk_vs_leavesOut :
+    let ρ := listSetGalois.toPartialGaloisConnection.toCorrespondence natEqGalois.toPartialGaloisConnection
+    let m := fun s => maxList (listSetGalois.R s)
+    RefinedReason.unrepresentedInput.HoldsVia ρ [nonEmptyMaxClaim] maxList m [3, 12, 1] ∧
+    RefinedReason.leavesOut.HoldsVia ρ [nonEmptyMaxClaim] maxList m [] ∧
+    ¬ RefinedReason.unrepresentedInput.HoldsVia ρ [nonEmptyMaxClaim] maxList m [] := by
+  constructor
+  · dsimp only [PartialGaloisConnection.toCorrespondence]
+    rw [refined_unrepresentedInput_iff_not_inDom_galois]
+    refine ⟨by simp, ?_⟩
+    rintro ⟨_, hlt, _⟩
+    have h12 : 12 < 10 := hlt 12 (by simp)
+    omega
+  · have hdom_nil : inDom listSetGalois.L_le [] :=
+      ⟨[], (fun _ h => by cases h), fun _ => Iff.rfl⟩
+    constructor
+    · dsimp only [PartialGaloisConnection.toCorrespondence]
+      rw [refined_leavesOut_iff_inDom_galois]
+      refine ⟨by simp, hdom_nil, fun t ht s hs hpre => ?_⟩
+      simp only [List.mem_singleton] at ht; subst ht
+      cases s with
+      | nil => exact hpre rfl
+      | cons y ys =>
+        have hin : y ∈ [] := (hs.2.2 y).mpr (List.mem_reverse.mpr (List.mem_cons_self ..))
+        cases hin
+    · dsimp only [PartialGaloisConnection.toCorrespondence]
+      rw [refined_unrepresentedInput_iff_not_inDom_galois]
+      exact fun h => h.2 hdom_nil
+
+/-- Genuine asymmetric (non-PER!) `PartialGaloisConnection`:
+`(List Nat, maxList xs ≤ maxList ys) ⊣ (Nat, · ≤ ·)` with `L := maxList`, `R n := [n]`. -/
+def maxUpperBoundGalois : PartialGaloisConnection (List Nat) Nat where
+  L_le xs ys := maxList xs ≤ maxList ys
+  R_le := Nat.le
+  L := maxList
+  R n := [n]
+  L_mono _ _ h := h
+  R_mono _ _ h := by simpa [maxList] using h
+  galois_prop _ _ _ _ := by simp [maxList]
+
+/-! ## 5. Trocq choice-free `(2a, 2b)` asymmetric arrow & dependent Π-type transport -/
+
+/-- Neither `evenInRel` nor `succOutRel` is a type equivalence:
+- `evenInRel x₀ x := x₀ = 2 * x` is partial on the left (odd `x₀` are unrepresented),
+  yet has `HasG2b (Rel.conv evenInRel)` via `x ↦ 2 * x`.
+- `succOutRel y₀ y := y = y₀ + 1` is partial on the right (`y = 0` has no preimage),
+  yet has `HasG2a succOutRel` via `y₀ ↦ y₀ + 1`.
+Trocq's asymmetric `D→(2a,0) = ((0,2b),(2a,0))` lifts any `f : Nat → Nat`
+constructively with ZERO axioms! -/
+def evenInRel (x₀ x : Nat) : Prop := x₀ = 2 * x
+def succOutRel (y₀ y : Nat) : Prop := y = y₀ + 1
+
+def evenInConvG2b : HasG2b (Rel.conv evenInRel) where
+  map x := 2 * x
+  rel_map _ _ h := h.symm
+
+def succOutG2a : HasG2a succOutRel where
+  map y₀ := y₀ + 1
+  map_rel _ _ h := h.symm
+
+theorem trocq_arrow_g2a_preserves (f : Nat → Nat) :
+    (⟨evenInRel, succOutRel⟩ : Correspondence Nat Nat Nat Nat).Preserves
+      f ((HasG2a.arr evenInConvG2b succOutG2a).map f) :=
+  HasG2a.toCorrespondencePreserves evenInConvG2b succOutG2a f
+
+/-- Trocq `D→(2b,0) = ((0,2a),(2b,0))` on `ByteCodec`: `acctCodec.encode` supplies
+`HasG2a (Rel.conv acctCodec.rel)` and `acctCodec.decode` supplies `HasG2b acctCodec.rel`
+(note `BoundedAcct` is `Inhabited`). Lifting any byte-level function to accounts
+uses ZERO `Classical.choice`! -/
+instance : Inhabited BoundedAcct := ⟨⟨0, false⟩⟩
+
+def acctArrowG2b : HasG2b (Rel.arr acctCodec.rel acctCodec.rel) :=
+  HasG2b.arr (HasG2a.ofPartialRetractionConv acctCodec) (HasG2b.ofPartialRetraction acctCodec)
+
+theorem trocq_acct_arrow_g2b_unique {f : ByteArray → ByteArray} {g : BoundedAcct → BoundedAcct}
+    (hfg : Rel.arr acctCodec.rel acctCodec.rel f g) :
+    acctArrowG2b.map f = g :=
+  acctArrowG2b.rel_map f g hfg
+
+/-- Dependent Π-type Trocq `DΠ(2b,0) = ((0,2a),(2b,0))` over `Rel.darr`:
+relates dependent indexers `((xs : List Nat) → Fin xs.length → Nat)` and
+`((ys : Array Nat) → Fin ys.size → Nat)` with ZERO `Classical.choice`! -/
+def listArrayRel (xs : List Nat) (ys : Array Nat) : Prop :=
+  ys.toList = xs
+
+def listArrayConvG2a : HasG2a (Rel.conv listArrayRel) where
+  map ys := ys.toList
+  map_rel _ _ h := h
+
+def finRel (xs : List Nat) (ys : Array Nat) (_h : listArrayRel xs ys)
+    (i : Fin xs.length) (j : Fin ys.size) : Prop :=
+  i.val = j.val
+
+def finConvG2a (xs : List Nat) (ys : Array Nat) (h : listArrayRel xs ys) :
+    HasG2a (Rel.conv (finRel xs ys h)) where
+  map j := ⟨j.val, by rw [← h, Array.length_toList]; exact j.isLt⟩
+  map_rel _ _ heq := by subst heq; rfl
+
+def depIndexG2b :
+    HasG2b (Rel.darr listArrayRel
+      (fun xs ys h => Rel.arr (finRel xs ys h) (Eq (α := Nat)))) :=
+  HasG2b.darr listArrayConvG2a fun ys =>
+    HasG2b.arr (finConvG2a ys.toList ys rfl) HasG2b.eq
+
+theorem trocq_dep_index_unique
+    {f : (xs : List Nat) → Fin xs.length → Nat}
+    {g : (ys : Array Nat) → Fin ys.size → Nat}
+    (h : Rel.darr listArrayRel (fun xs ys h => Rel.arr (finRel xs ys h) Eq) f g) :
+    depIndexG2b.map f = g :=
+  depIndexG2b.rel_map f g h
+
 end RelatorsTests
 
 #print axioms RelatorsTests.debit_curried_preserves
@@ -546,3 +840,12 @@ end RelatorsTests
 #print axioms RelatorsTests.ledger_three_step_trace_agrees
 #print axioms RelatorsTests.ledger_buggy_localizes_to_step2_falseOfOriginal
 #print axioms RelatorsTests.ledger_malformed_op_localizes_to_step1_unrepresented
+#print axioms RelatorsTests.sortDedup_not_retraction_on_unsorted
+#print axioms RelatorsTests.listSet_not_partialRetraction
+#print axioms RelatorsTests.listSetGalois
+#print axioms RelatorsTests.maxList_galois_transport
+#print axioms RelatorsTests.listSet_junk_vs_leavesOut
+#print axioms RelatorsTests.maxUpperBoundGalois
+#print axioms RelatorsTests.trocq_arrow_g2a_preserves
+#print axioms RelatorsTests.trocq_acct_arrow_g2b_unique
+#print axioms RelatorsTests.trocq_dep_index_unique

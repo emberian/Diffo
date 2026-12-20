@@ -1,6 +1,6 @@
 name = "Diffo"
-version = "0.1.0"
-defaultTargets = ["Diffo", "Tests"]
+version = "0.2.0"
+defaultTargets = ["Diffo", "Metatheory", "Tests"]
 
 [[lean_lib]]
 name = "Diffo"
@@ -8,6 +8,5 @@ name = "Diffo"
 [[lean_lib]]
 name = "Tests"
 
-# Proofs about the method. Not a default target: run `lake build Metatheory` by hand.
 [[lean_lib]]
 name = "Metatheory"

@@ -365,15 +365,31 @@ impl AdapterFixtures {
     }
 }
 
-/// One planted error a target supplies: `find` is replaced by `replace` in
-/// `file`, a path relative to the manifest's Lean directory.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PlantedError {
+pub struct PlantedRewrite {
     pub name: String,
     pub file: String,
     pub find: String,
     pub replace: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlantedDispatch {
+    pub name: String,
+    pub mutant_id: u64,
+}
+
+/// One planted error a target supplies: either a source-level rewrite
+/// (`find` replaced by `replace` in `file` relative to the manifest's Lean
+/// directory, rebuilt via `adapter_build`) or an in-binary mutant id
+/// dispatched via `DIFFO_MUTANT_ID` without rebuilding.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum PlantedError {
+    SourceRewrite(PlantedRewrite),
+    EnvDispatch(PlantedDispatch),
 }
 
 /// The target's `planted-errors.json`: check 4 plants these instead of the
@@ -409,7 +425,7 @@ impl PlantedErrors {
     }
 }
 
-/// Decode the pilot's plain expectations or an explicit tagged list once at load time.
+/// Decode the pilot's plain expectations or a tagged value once at load time.
 fn decode_expect(value: serde_json::Value) -> Result<Value, String> {
     match value {
         serde_json::Value::Null => Ok(Value::None),
@@ -430,14 +446,7 @@ fn decode_expect(value: serde_json::Value) -> Result<Value, String> {
             })
             .collect::<Result<_, _>>()
             .map(Value::Tuple),
-        serde_json::Value::Object(_) => {
-            let tagged: Value = serde_json::from_value(value).map_err(|e| e.to_string())?;
-            if matches!(&tagged, Value::List(_)) && classify::is_tagged(&tagged) {
-                Ok(tagged)
-            } else {
-                Err("an object in expect must be a tagged list of supported output values".into())
-            }
-        }
+        serde_json::Value::Object(_) => serde_json::from_value(value).map_err(|e| e.to_string()),
     }
 }
 
@@ -1298,18 +1307,24 @@ fn planted_outcome(
     timeout: Duration,
 ) -> Result<CheckOutcome, ChecksError> {
     let outcome = |verdict, detail| CheckOutcome::new("4 mutants", verdict, detail);
-    let Some(build) = adapter_build else {
+    let needs_build = planted
+        .errors
+        .iter()
+        .any(|e| matches!(e, PlantedError::SourceRewrite(_)));
+    if needs_build && adapter_build.is_none() {
         return Ok(outcome(
             CheckVerdict::Skip,
             "the manifest names no adapter_build".into(),
         ));
-    };
+    }
     if !baselines.complete {
         return Ok(outcome(
             CheckVerdict::Skip,
             "no baseline: the battery could not run".into(),
         ));
     }
+    let empty_build: &[String] = &[];
+    let build = adapter_build.unwrap_or(empty_build);
     let run = MutationRun {
         build,
         lean_cwd,
@@ -1318,82 +1333,106 @@ fn planted_outcome(
         timeout,
         pilot: false,
     };
-    let root = lean_cwd
-        .canonicalize()
-        .map_err(|source| ChecksError::Spawn {
-            role: "resolve the manifest's Lean directory".into(),
-            source,
-        })?;
+    let root = if needs_build {
+        Some(
+            lean_cwd
+                .canonicalize()
+                .map_err(|source| ChecksError::Spawn {
+                    role: "resolve the manifest's Lean directory".into(),
+                    source,
+                })?,
+        )
+    } else {
+        None
+    };
     let mut originals: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut counted = 0;
     let mut detected = 0;
     let mut applied = false;
     let mut detail = Vec::new();
     for error in &planted.errors {
-        let name = &error.name;
-        let relative = Path::new(&error.file);
-        let path = match root.join(relative).canonicalize() {
-            Ok(path) if relative.is_relative() && path != root && path.starts_with(&root) => path,
-            Ok(_) => {
-                detail.push(format!(
-                    "{name}: file is not below the Lean directory, skipped"
-                ));
-                continue;
+        let (name, step) = match error {
+            PlantedError::EnvDispatch(PlantedDispatch { name, mutant_id }) => {
+                let mut mutant_worker =
+                    lean.fork_with_env("DIFFO_MUTANT_ID", mutant_id.to_string());
+                let res = run.battery(&mut mutant_worker);
+                mutant_worker.stop();
+                (name, res)
             }
-            Err(why) => {
-                detail.push(format!(
-                    "{name}: could not resolve {}: {why}, skipped",
-                    error.file
-                ));
-                continue;
-            }
-        };
-        let text = match originals.entry(path.clone()) {
-            std::collections::btree_map::Entry::Occupied(saved) => saved.into_mut(),
-            std::collections::btree_map::Entry::Vacant(slot) => {
-                match std::fs::read_to_string(&path) {
-                    Ok(text) => slot.insert(text),
-                    Err(why) => {
+            PlantedError::SourceRewrite(PlantedRewrite {
+                name,
+                file,
+                find,
+                replace,
+            }) => {
+                let root = root.as_ref().expect("needs_build resolved root");
+                let relative = Path::new(file);
+                let path = match root.join(relative).canonicalize() {
+                    Ok(path)
+                        if relative.is_relative() && path != *root && path.starts_with(root) =>
+                    {
+                        path
+                    }
+                    Ok(_) => {
                         detail.push(format!(
-                            "{name}: could not read {}: {why}, skipped",
-                            path.display()
+                            "{name}: file is not below the Lean directory, skipped"
                         ));
                         continue;
                     }
+                    Err(why) => {
+                        detail.push(format!("{name}: could not resolve {file}: {why}, skipped"));
+                        continue;
+                    }
+                };
+                let text = match originals.entry(path.clone()) {
+                    std::collections::btree_map::Entry::Occupied(saved) => saved.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        match std::fs::read_to_string(&path) {
+                            Ok(text) => slot.insert(text),
+                            Err(why) => {
+                                detail.push(format!(
+                                    "{name}: could not read {}: {why}, skipped",
+                                    path.display()
+                                ));
+                                continue;
+                            }
+                        }
+                    }
+                };
+                let Some(start) = text.find(find.as_str()) else {
+                    detail.push(format!("{name}: pattern absent, skipped"));
+                    continue;
+                };
+                // Advance by one character, not by the pattern length, to catch
+                // overlapping occurrences too.
+                if let Some(ch) = text[start..].chars().next()
+                    && text[start + ch.len_utf8()..].contains(find.as_str())
+                {
+                    detail.push(format!("{name}: pattern repeated, skipped"));
+                    continue;
                 }
+                applied = true;
+                let mut guard = RestoreGuard {
+                    path,
+                    text: text.clone(),
+                    done: false,
+                };
+                let step = run.step(
+                    &guard.path,
+                    name,
+                    text.replacen(find.as_str(), replace.as_str(), 1),
+                    lean,
+                );
+                if let Err(why) = guard.restore() {
+                    detail.push(format!(
+                        "{name}: adapter source {} could not be restored: {why}",
+                        guard.path.display()
+                    ));
+                    return Ok(outcome(CheckVerdict::Fail, detail.join("; ")));
+                }
+                (name, step)
             }
         };
-        let Some(start) = text.find(&error.find) else {
-            detail.push(format!("{name}: pattern absent, skipped"));
-            continue;
-        };
-        // Advance by one character, not by the pattern length, to catch
-        // overlapping occurrences too.
-        if let Some(ch) = text[start..].chars().next()
-            && text[start + ch.len_utf8()..].contains(&error.find)
-        {
-            detail.push(format!("{name}: pattern repeated, skipped"));
-            continue;
-        }
-        applied = true;
-        let mut guard = RestoreGuard {
-            path,
-            text: text.clone(),
-            done: false,
-        };
-        let step = run.step(
-            &guard.path,
-            name,
-            text.replacen(&error.find, &error.replace, 1),
-            lean,
-        );
-        if let Err(why) = guard.restore() {
-            detail.push(format!(
-                "{name}: adapter source {} could not be restored: {why}",
-                guard.path.display()
-            ));
-            return Ok(outcome(CheckVerdict::Fail, detail.join("; ")));
-        }
         let status = match step? {
             Step::Detected => {
                 counted += 1;
@@ -2480,7 +2519,20 @@ for line in sys.stdin:
             Value::Int(7.into()),
         ])]));
         assert!(check_answer(&nested_path, &nested).is_ok());
-        assert!(decode_expect(serde_json::json!({"list": [{"bytes": "00"}]})).is_err());
+        assert!(decode_expect(serde_json::json!({"list": [{"bytes": "00"}]})).is_ok());
+        assert!(decode_expect(serde_json::json!({"bytes": "deadbeef"})).is_ok());
+        assert!(
+            decode_expect(
+                serde_json::json!({"record": {"r0": {"int": "42"}, "mem": {"bytes": "00"}}})
+            )
+            .is_ok()
+        );
+        assert!(decode_expect(serde_json::json!({"bytes": "GG"})).is_err());
+        assert!(decode_expect(serde_json::json!({"float": "1.5"})).is_err());
+        let negative_zero = base(serde_json::json!({"float": "-0x0p+0"}));
+        let float = |x| Answer::Ok(Value::Float(crate::value::Float::new(x)));
+        assert!(check_answer(&negative_zero, &float(-0.0)).is_ok());
+        assert!(check_answer(&negative_zero, &float(0.0)).is_err());
         // Booleans are not integers, as json.dumps told the pilot.
         let bool_fixture = Fixture {
             expect: Value::Bool(true),

@@ -122,27 +122,79 @@ fn equal_nested_list_outputs_compare_as_exact_values() {
 }
 
 #[test]
-fn unsupported_output_atoms_are_rejected_even_inside_lists_and_tuples() {
+fn bytes_float_and_record_outputs_are_accepted_even_inside_lists_and_tuples() {
     let p = policy();
     for value in [
         Value::Bytes(vec![0xde, 0xad]),
         Value::Float(diffo_core::value::Float::new(1.5)),
-        Value::record(vec![("a".to_string(), Value::None)]).unwrap(),
+        Value::record(vec![
+            ("status".to_string(), Value::Str("ok".into())),
+            ("mem_out".to_string(), Value::Bytes(vec![0x01, 0x02])),
+        ])
+        .unwrap(),
     ] {
-        for invalid in [
+        for valid in [
             value.clone(),
             Value::List(vec![Value::Tuple(vec![value.clone()])]),
             Value::Tuple(vec![Value::List(vec![value])]),
         ] {
-            assert!(matches!(
-                outcome(&Role::Lean, &Answer::Ok(invalid), "len", &p),
-                Err(ClassifyError::UnexpectedAnswer {
-                    role: Role::Lean,
-                    ..
-                })
-            ));
+            assert_eq!(
+                outcome(&Role::Lean, &Answer::Ok(valid.clone()), "len", &p).unwrap(),
+                OutcomeKind::Ok
+            );
+            assert_eq!(
+                outcome(&Role::Driver, &Answer::Ok(valid), "len", &p).unwrap(),
+                OutcomeKind::Ok
+            );
         }
     }
+}
+
+#[test]
+fn record_and_bytes_outputs_compare_order_independently_and_report_field_paths() {
+    let p = policy();
+    let a = Answer::Ok(
+        Value::record(vec![
+            ("status".into(), Value::Str("ok".into())),
+            ("r0".into(), Value::Int(BigInt::from(42))),
+            ("mem_out".into(), Value::Bytes(vec![0xde, 0xad])),
+        ])
+        .unwrap(),
+    );
+    let b_reordered = Answer::Ok(
+        Value::record(vec![
+            ("mem_out".into(), Value::Bytes(vec![0xde, 0xad])),
+            ("status".into(), Value::Str("ok".into())),
+            ("r0".into(), Value::Int(BigInt::from(42))),
+        ])
+        .unwrap(),
+    );
+    let agreed = classify(&a, &b_reordered, q(Verdict::Holds).as_ref(), &p, "len").unwrap();
+    assert_eq!(agreed.cell, Cell::AcceptedCovered);
+    assert_eq!(agreed.verdict.to_string(), "agree");
+    assert_eq!(agreed.comparison_rule.unwrap().to_string(), "exact_value");
+
+    let c_mismatch = Answer::Ok(
+        Value::record(vec![
+            ("mem_out".into(), Value::Bytes(vec![0xbe, 0xef])),
+            ("status".into(), Value::Str("ok".into())),
+            ("r0".into(), Value::Int(BigInt::from(7))),
+        ])
+        .unwrap(),
+    );
+    let mismatch = classify(&a, &c_mismatch, q(Verdict::Holds).as_ref(), &p, "len").unwrap();
+    assert_eq!(mismatch.verdict.to_string(), "value_mismatch");
+    assert_eq!(
+        mismatch.finding_class.as_deref(),
+        Some("value_mismatch|ok|ok|holds|ok.mem_out:bytes,ok.r0:int")
+    );
+
+    // Different record key sets report a container-level record difference.
+    let diff_keys = Value::record(vec![("r0".into(), Value::Int(BigInt::from(42)))]).unwrap();
+    let Answer::Ok(a_val) = &a else {
+        unreachable!()
+    };
+    assert_eq!(differences(a_val, &diff_keys), vec!["ok:record"]);
 }
 
 #[test]
@@ -1093,4 +1145,22 @@ fn quarantined_row_carries_no_value() {
         to_pilot_line(&row),
         r#"{"id":5,"source":"submitted","batch":null,"omitted":"invalid_json","timing_ns":{}}"#
     );
+}
+
+#[test]
+fn nested_float_differences_preserve_signed_zero_and_escape_keys() {
+    let decoded = |wire| serde_json::from_value::<Value>(wire).unwrap();
+    let record = |f: &str| {
+        decoded(json!({"record": {
+            "a.b": {"tuple": [{"float": f}, {"float": "nan"}]},
+            "a": {"record": {"b": {"float": "inf"}}}
+        }}))
+    };
+    assert_eq!(record("0x1.80p+1"), record("0x1.8p+1"));
+    assert_eq!(
+        differences(&record("-0x0p+0"), &record("0x0p+0")),
+        [r#"ok["a.b"][0]:float"#]
+    );
+    let other_keys = decoded(json!({"record": {"c": {"none": null}, "a": {"bool": true}}}));
+    assert_eq!(differences(&record("inf"), &other_keys), ["ok:record"]);
 }

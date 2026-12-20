@@ -60,16 +60,14 @@
 //! at the magnitude's top bit and walking down; each acceptance re-bases the
 //! magnitude on the accepted value and the descent keeps walking smaller
 //! shifts, so a large magnitude moves toward zero while still reaching a
-//! boundary such as `2^63` rather than stopping at `2^64`. A `none` atom,
-//! a `bool`, or a `float` offers nothing (for a `bool` no smaller value is
-//! named by any recorded target; `0.0` versus `-0.0` is not a smaller
-//! answer). These are extensions for atoms the pilot's targets never
-//! produce, designed by the same rules: a list or tuple tries dropping the
+//! boundary such as `2^63` rather than stopping at `2^64`. Nonzero finite
+//! floats try a zero of the same sign. Signed zeros, NaNs, infinities,
+//! booleans and `none` offer no further moves. A list or tuple tries dropping the
 //! last element, then keeps the first half of what remains — the ladder
 //! re-based on each acceptance, stepped down on each rejection — and then
 //! the empty collection; text and bytes try the empty value first, then the
-//! same halving ladder over prefixes. A nested record is not descended
-//! into: no recorded input has one.
+//! same halving ladder over prefixes. Aligned buffers can also lose whole
+//! words. Nested records are visited in wire order under each top-level field.
 //!
 //! When a pass ends and something was kept, the pass restarts from the
 //! first field against the updated best — the pilot's `while changed`
@@ -104,7 +102,7 @@ use std::collections::BTreeSet;
 
 use num_bigint::{BigInt, BigUint, Sign};
 
-use crate::value::Value;
+use crate::value::{Float, Value};
 
 /// A resumable candidate generator for one value's shrink.
 ///
@@ -133,8 +131,28 @@ pub struct Shrinker {
 }
 
 struct Slot {
-    /// A record field's name, or `None` for a bare value.
-    name: Option<String>,
+    /// Path of record field names to the visited atom, or empty for a bare value.
+    path: Vec<String>,
+}
+
+fn collect_value_slots(
+    value: &Value,
+    path: Vec<String>,
+    optional: &BTreeSet<String>,
+    slots: &mut Vec<Slot>,
+) {
+    if let Value::Record(sub_fields) = value {
+        if path.last().is_some_and(|name| optional.contains(name)) {
+            slots.push(Slot { path: path.clone() });
+        }
+        for (sub_name, sub_val) in sub_fields.iter() {
+            let mut sub_path = path.clone();
+            sub_path.push(sub_name.to_string());
+            collect_value_slots(sub_val, sub_path, optional, slots);
+        }
+    } else {
+        slots.push(Slot { path });
+    }
 }
 
 /// Where the walk stands: about to enter a slot, inside a slot's moves, or
@@ -152,6 +170,7 @@ enum Stage {
     OptionalNone,
     /// An integer: try zero before the descent, as the pilot does.
     IntZero,
+    FloatZero,
     /// An integer's powers-of-two descent: subtract `1 << shift` from the
     /// magnitude, from the top bit down, re-based on each acceptance.
     IntDescent {
@@ -163,7 +182,16 @@ enum Stage {
     DropLast,
     /// A list, tuple, string, or bytes: keep the first `take` items or
     /// characters — the halving ladder.
-    HalvePrefix { take: usize },
+    HalvePrefix {
+        take: usize,
+    },
+    /// Aligned 8-byte / 16-byte word-chunk deletion on multi-word byte streams
+    /// (such as VM instruction bytecode), preserving 8-byte alignment and
+    /// trailing terminators that pure prefix halving would cut off.
+    DropAlignedChunk {
+        width: usize,
+        offset: usize,
+    },
     /// An empty collection: `[]`, `""`, or empty bytes.
     Empty,
 }
@@ -209,20 +237,17 @@ impl Shrinker {
                         record_fields.len(),
                     ));
                 }
+                let mut seen_top = BTreeSet::new();
                 let mut slots = Vec::with_capacity(fields.len());
                 for &name in fields {
-                    if slots
-                        .iter()
-                        .any(|slot: &Slot| slot.name.as_deref() == Some(name))
-                    {
+                    if !seen_top.insert(name) {
                         return Err(format!("the field list repeats {name:?}"));
                     }
-                    if !record_fields.iter().any(|(key, _)| key == name) {
+                    let Some((_, sub_val)) = record_fields.iter().find(|(key, _)| *key == name)
+                    else {
                         return Err(format!("the record has no field {name:?}"));
-                    }
-                    slots.push(Slot {
-                        name: Some(name.to_string()),
-                    });
+                    };
+                    collect_value_slots(sub_val, vec![name.to_string()], &optional, &mut slots);
                 }
                 slots
             }
@@ -233,7 +258,7 @@ impl Shrinker {
                             .to_string(),
                     );
                 }
-                vec![Slot { name: None }]
+                vec![Slot { path: Vec::new() }]
             }
         };
         Ok(Shrinker {
@@ -283,7 +308,10 @@ impl Shrinker {
                 }
                 continue;
             }
-            let atom = atom_of(&self.best, &self.slots[index]);
+            let Some(atom) = atom_of(&self.best, &self.slots[index]) else {
+                self.at = At::Entry(index + 1);
+                continue;
+            };
             let Some(stage) =
                 stage.or_else(|| entry_stage(atom, &self.optional, &self.slots[index]))
             else {
@@ -320,7 +348,8 @@ impl Shrinker {
             Stage::IntDescent { shift, .. } => {
                 // Re-base the descent on the accepted value and keep walking
                 // smaller shifts within the same visit, as the pilot does.
-                let accepted = atom_of(&self.best, &self.slots[index]);
+                let accepted = atom_of(&self.best, &self.slots[index])
+                    .expect("accepted slot exists in rebuilt best value");
                 let Value::Int(k) = accepted else {
                     unreachable!("an accepted descent candidate is an integer");
                 };
@@ -339,8 +368,32 @@ impl Shrinker {
                     )
                 }
             }
-            Stage::HalvePrefix { take } => {
-                after_halve(atom_of(&self.best, &self.slots[index]), index, take)
+            Stage::HalvePrefix { take } => after_halve(
+                atom_of(&self.best, &self.slots[index])
+                    .expect("accepted slot exists in rebuilt best value"),
+                index,
+                take,
+            ),
+            Stage::DropAlignedChunk { width, offset } => {
+                let accepted = atom_of(&self.best, &self.slots[index])
+                    .expect("accepted slot exists in rebuilt best value");
+                let Value::Bytes(bytes) = accepted else {
+                    unreachable!("an accepted aligned-chunk candidate is bytes");
+                };
+                let new_len = bytes.len();
+                if new_len > width && offset + width <= new_len {
+                    At::Stage(index, Stage::DropAlignedChunk { width, offset })
+                } else if width == 16 && new_len >= 16 && new_len.is_multiple_of(8) {
+                    At::Stage(
+                        index,
+                        Stage::DropAlignedChunk {
+                            width: 8,
+                            offset: 0,
+                        },
+                    )
+                } else {
+                    At::Entry(index + 1)
+                }
             }
             // `none`, zero, a dropped tail, and the empty collection are each
             // single moves; the next move comes with the next field, or with
@@ -353,7 +406,8 @@ impl Shrinker {
     pub fn reject(&mut self) {
         self.candidate = None;
         let (index, stage) = self.take_stage();
-        let atom = atom_of(&self.best, &self.slots[index]);
+        let atom = atom_of(&self.best, &self.slots[index])
+            .expect("rejected slot exists in unchanged best value");
         self.at = reject_stage(atom, index, stage);
     }
 
@@ -402,43 +456,46 @@ impl Shrinker {
     }
 
     /// Builds the full candidate value: the atom, or the record with the
-    /// atom in its field, in the record's own wire order.
+    /// atom in its field path, in each record's own wire order.
     fn rebuild(&self, index: usize, atom: Value) -> Value {
-        let Some(name) = &self.slots[index].name else {
-            return atom;
-        };
-        let Value::Record(fields) = &self.best else {
-            unreachable!("a named slot implies a record");
-        };
-        let rebuilt = fields
-            .iter()
-            .map(|(key, value)| {
-                let value = if key == name.as_str() {
-                    atom.clone()
-                } else {
-                    value.clone()
-                };
-                (key.to_string(), value)
-            })
-            .collect();
-        Value::record(rebuilt).expect("rebuilding keeps the unique keys")
+        rebuild_at(&self.best, &self.slots[index].path, &atom)
     }
 }
 
-/// The atom a slot's visit looks at: a record field's value, or the whole
-/// value itself.
-fn atom_of<'a>(best: &'a Value, slot: &'a Slot) -> &'a Value {
-    match &slot.name {
-        Some(name) => match best {
-            Value::Record(fields) => fields
-                .iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, atom)| atom)
-                .expect("the field list named only record fields"),
-            _ => unreachable!("a named slot implies a record"),
-        },
-        None => best,
+fn rebuild_at(current: &Value, path: &[String], atom: &Value) -> Value {
+    let Some((head, tail)) = path.split_first() else {
+        return atom.clone();
+    };
+    let Value::Record(fields) = current else {
+        unreachable!("a non-empty slot path implies a record");
+    };
+    let rebuilt = fields
+        .iter()
+        .map(|(key, value)| {
+            let value = if key == head.as_str() {
+                rebuild_at(value, tail, atom)
+            } else {
+                value.clone()
+            };
+            (key.to_string(), value)
+        })
+        .collect();
+    Value::record(rebuilt).expect("rebuilding keeps the unique keys")
+}
+
+/// The atom a slot's visit looks at: a record field's value (possibly nested),
+/// or the whole value itself. Returns `None` if an ancestor optional record
+/// was already collapsed to `none`.
+fn atom_of<'a>(best: &'a Value, slot: &'a Slot) -> Option<&'a Value> {
+    let mut cur = best;
+    for segment in &slot.path {
+        let Value::Record(fields) = cur else {
+            return None;
+        };
+        let (_, next) = fields.iter().find(|(key, _)| key == segment)?;
+        cur = next;
     }
+    Some(cur)
 }
 
 /// What shape an atom is, for choosing its moves.
@@ -446,7 +503,7 @@ fn atom_of<'a>(best: &'a Value, slot: &'a Slot) -> &'a Value {
 enum Shape {
     None_,
     Bool,
-    Float,
+    Float(Float),
     Record,
     IntZero,
     /// A nonzero integer: magnitude and sign, for the descent.
@@ -467,7 +524,7 @@ impl Shape {
         match atom {
             Value::None => Shape::None_,
             Value::Bool(_) => Shape::Bool,
-            Value::Float(_) => Shape::Float,
+            Value::Float(x) => Shape::Float(*x),
             Value::Record(_) => Shape::Record,
             Value::Int(n) if n.sign() == Sign::NoSign => Shape::IntZero,
             Value::Int(n) => Shape::Int {
@@ -485,10 +542,7 @@ impl Shape {
 /// A slot's first move: `none` when the field is optional, then the atom's
 /// own moves. `None` when the atom has nothing smaller.
 fn entry_stage(atom: &Value, optional: &BTreeSet<String>, slot: &Slot) -> Option<Stage> {
-    let shape_optional = slot
-        .name
-        .as_ref()
-        .is_some_and(|name| optional.contains(name));
+    let shape_optional = slot.path.last().is_some_and(|name| optional.contains(name));
     if shape_optional && !matches!(atom, Value::None) {
         return Some(Stage::OptionalNone);
     }
@@ -500,6 +554,7 @@ fn entry_stage(atom: &Value, optional: &BTreeSet<String>, slot: &Slot) -> Option
 fn plain_stage(shape: &Shape) -> Option<Stage> {
     match shape {
         Shape::Int { .. } => Some(Stage::IntZero),
+        Shape::Float(x) if x.get().is_finite() && x.get() != 0.0 => Some(Stage::FloatZero),
         Shape::Items(len) if *len >= 2 => Some(Stage::DropLast),
         Shape::Items(1) => Some(Stage::Empty),
         Shape::Text(len) | Shape::Bytes(len) if *len >= 1 => Some(Stage::Empty),
@@ -513,6 +568,12 @@ fn candidate_for(atom: &Value, stage: &Stage) -> Option<Value> {
     match stage {
         Stage::OptionalNone => Some(Value::None),
         Stage::IntZero => Some(Value::Int(BigInt::from(0))),
+        Stage::FloatZero => {
+            let Value::Float(x) = atom else {
+                unreachable!("FloatZero follows a finite nonzero float");
+            };
+            Some(Value::Float(Float::new(0.0_f64.copysign(x.get()))))
+        }
         Stage::IntDescent {
             magnitude,
             negative,
@@ -542,6 +603,16 @@ fn candidate_for(atom: &Value, stage: &Stage) -> Option<Value> {
             Value::Bytes(bytes) => Some(Value::Bytes(bytes[..*take].to_vec())),
             _ => unreachable!("HalvePrefix follows a sequence, text, or bytes"),
         },
+        Stage::DropAlignedChunk { width, offset } => match atom {
+            Value::Bytes(bytes) if bytes.len() > *width && *offset + *width <= bytes.len() => {
+                let mut shortened = Vec::with_capacity(bytes.len() - *width);
+                shortened.extend_from_slice(&bytes[..*offset]);
+                shortened.extend_from_slice(&bytes[*offset + *width..]);
+                Some(Value::Bytes(shortened))
+            }
+            Value::Bytes(_) => None,
+            _ => unreachable!("DropAlignedChunk follows bytes"),
+        },
         Stage::Empty => match atom {
             Value::List(_) => Some(Value::List(Vec::new())),
             Value::Tuple(_) => Some(Value::Tuple(Vec::new())),
@@ -560,6 +631,20 @@ fn after_halve(atom: &Value, index: usize, take: usize) -> At {
     if shorter == take {
         match Shape::of(atom) {
             Shape::Items(_) => At::Stage(index, Stage::Empty),
+            Shape::Bytes(len) if len >= 24 && len.is_multiple_of(8) => At::Stage(
+                index,
+                Stage::DropAlignedChunk {
+                    width: 16,
+                    offset: 0,
+                },
+            ),
+            Shape::Bytes(len) if len >= 16 && len.is_multiple_of(8) => At::Stage(
+                index,
+                Stage::DropAlignedChunk {
+                    width: 8,
+                    offset: 0,
+                },
+            ),
             _ => At::Entry(index + 1),
         }
     } else {
@@ -576,6 +661,7 @@ fn reject_stage(atom: &Value, index: usize, stage: Stage) -> At {
         Stage::OptionalNone => {
             plain_stage(&shape).map_or(next_slot(), |stage| At::Stage(index, stage))
         }
+        Stage::FloatZero => next_slot(),
         Stage::IntZero => match shape {
             Shape::Int {
                 magnitude,
@@ -625,6 +711,31 @@ fn reject_stage(atom: &Value, index: usize, stage: Stage) -> At {
             }
         }
         Stage::HalvePrefix { take } => after_halve(atom, index, take),
+        Stage::DropAlignedChunk { width, offset } => match shape {
+            Shape::Bytes(len) => {
+                let next_offset = offset + 8;
+                if len > width && next_offset + width <= len {
+                    At::Stage(
+                        index,
+                        Stage::DropAlignedChunk {
+                            width,
+                            offset: next_offset,
+                        },
+                    )
+                } else if width == 16 && len >= 16 && len.is_multiple_of(8) {
+                    At::Stage(
+                        index,
+                        Stage::DropAlignedChunk {
+                            width: 8,
+                            offset: 0,
+                        },
+                    )
+                } else {
+                    next_slot()
+                }
+            }
+            _ => unreachable!("DropAlignedChunk follows bytes"),
+        },
         Stage::Empty => match shape {
             // Text tries empty first, so the halving ladder follows it.
             Shape::Text(len) | Shape::Bytes(len) if len >= 2 => At::Stage(

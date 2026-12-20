@@ -1,0 +1,21 @@
+name = "diffo-lean-svm-sbpf"
+defaultTargets = ["diffo-adapter"]
+
+[[require]]
+name = "lean-svm"
+path = "../vendor/lean-svm"
+
+[[lean_lib]]
+name = "Metatheory"
+srcDir = "../../../lean"
+
+[[lean_lib]]
+name = "Diffo"
+srcDir = "../../../lean"
+
+[[lean_lib]]
+name = "DiffoAdapter"
+
+[[lean_exe]]
+name = "diffo-adapter"
+root = "DiffoAdapterMain"

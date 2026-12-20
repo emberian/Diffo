@@ -272,12 +272,8 @@ pub fn outcome(
         reason: "unexpected_outcome",
     };
     match reply {
-        Answer::Ok(value) => {
-            if !is_tagged(value) {
-                return Err(unexpected());
-            }
-            Ok(OutcomeKind::Ok)
-        }
+        // A decoded Value is already a valid output, including nested records.
+        Answer::Ok(_) => Ok(OutcomeKind::Ok),
         Answer::Error(text) => {
             let Some((name, _)) = text.split_once(": ") else {
                 return Err(unexpected());
@@ -301,13 +297,9 @@ pub fn outcome(
     }
 }
 
-/// Whether the value is a supported output, including every nested element.
-pub(crate) fn is_tagged(value: &Value) -> bool {
-    match value {
-        Value::Int(_) | Value::Str(_) | Value::Bool(_) | Value::None => true,
-        Value::List(items) | Value::Tuple(items) => items.iter().all(is_tagged),
-        Value::Bytes(_) | Value::Float(_) | Value::Record(_) => false,
-    }
+enum DiffSegment<'a> {
+    Index(usize),
+    Field(&'a str),
 }
 
 /// The distinct observations where two values differ, as the pilot names them:
@@ -318,7 +310,12 @@ pub fn differences(left: &Value, right: &Value) -> Vec<String> {
     out
 }
 
-fn walk_differences(left: &Value, right: &Value, path: &mut Vec<usize>, out: &mut Vec<String>) {
+fn walk_differences<'a>(
+    left: &'a Value,
+    right: &'a Value,
+    path: &mut Vec<DiffSegment<'a>>,
+    out: &mut Vec<String>,
+) {
     use std::fmt::Write;
 
     match (left, right) {
@@ -326,18 +323,36 @@ fn walk_differences(left: &Value, right: &Value, path: &mut Vec<usize>, out: &mu
             if lv.len() == rv.len() =>
         {
             for (index, (a, b)) in lv.iter().zip(rv).enumerate() {
-                path.push(index);
+                path.push(DiffSegment::Index(index));
                 walk_differences(a, b, path, out);
                 path.pop();
             }
             return;
         }
+        (Value::Record(lf), Value::Record(rf)) if lf.len() == rf.len() => {
+            let mut left: Vec<_> = lf.iter().collect();
+            let mut right: Vec<_> = rf.iter().collect();
+            left.sort_unstable_by_key(|&(name, _)| name);
+            right.sort_unstable_by_key(|&(name, _)| name);
+            if left.iter().zip(&right).all(|(l, r)| l.0 == r.0) {
+                for ((name, lv), (_, rv)) in left.into_iter().zip(right) {
+                    path.push(DiffSegment::Field(name));
+                    walk_differences(lv, rv, path, out);
+                    path.pop();
+                }
+                return;
+            }
+        }
         _ if left == right => return,
         _ => {}
     }
     let mut finding = String::from("ok");
-    for index in path.iter() {
-        write!(finding, "[{index}]").unwrap();
+    for segment in path.iter() {
+        match segment {
+            DiffSegment::Index(index) => write!(finding, "[{index}]").unwrap(),
+            DiffSegment::Field(name) if is_identifier(name) => write!(finding, ".{name}").unwrap(),
+            DiffSegment::Field(name) => write!(finding, "[{name:?}]").unwrap(),
+        }
     }
     let (lt, rt) = (left.tag_name(), right.tag_name());
     finding.push(':');

@@ -502,6 +502,95 @@ fn bytes_atoms_try_empty_then_halving_prefixes() {
     assert_eq!(attempts, 5);
 }
 
+/// Multi-word 8-byte-aligned bytecode streams drop interior 16-byte / 8-byte
+/// instructions while preserving a required trailing EXIT instruction.
+#[test]
+fn aligned_bytecode_bytes_drop_interior_words_preserving_exit() {
+    let nop = [0xb7, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    let bad = [0x15, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]; // jeq r10, 0, +0
+    let exit = [0x95, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    let mut stream = Vec::new();
+    stream.extend_from_slice(&nop);
+    stream.extend_from_slice(&nop);
+    stream.extend_from_slice(&bad);
+    stream.extend_from_slice(&nop);
+    stream.extend_from_slice(&exit);
+
+    let kept = |value: &Value| -> Result<bool, &'static str> {
+        let Value::Bytes(bytes) = value else {
+            return Ok(false);
+        };
+        if bytes.is_empty() || !bytes.len().is_multiple_of(8) {
+            return Ok(false);
+        }
+        let words: Vec<&[u8]> = bytes.chunks_exact(8).collect();
+        Ok(words.last() == Some(&exit.as_slice()) && words.contains(&bad.as_slice()))
+    };
+
+    let mut shrinker =
+        Shrinker::new(Value::Bytes(stream), &[], &[]).expect("no fields for a bare value");
+    let Outcome::Reduced { witness, .. } = drive(&mut shrinker, kept) else {
+        panic!("expected a reduced bytecode witness");
+    };
+    let mut minimal = Vec::new();
+    minimal.extend_from_slice(&bad);
+    minimal.extend_from_slice(&exit);
+    assert_eq!(witness, Value::Bytes(minimal));
+}
+
+/// Nested records descend into inner fields and shrink both integers and bytes.
+#[test]
+fn nested_records_shrink_inner_int_and_bytes_fields() {
+    let inner = Value::record(vec![
+        ("cu".into(), big("1024")),
+        ("mem".into(), Value::Bytes(vec![0xaa, 0xbb, 0xcc, 0xdd])),
+    ])
+    .unwrap();
+    let outer = Value::record(vec![
+        ("tag".into(), Value::Str("exec".into())),
+        ("vm".into(), inner),
+    ])
+    .unwrap();
+
+    let kept = |value: &Value| -> Result<bool, &'static str> {
+        let Value::Record(top) = value else {
+            return Ok(false);
+        };
+        let Some((_, Value::Str(tag))) = top.iter().find(|(k, _)| *k == "tag") else {
+            return Ok(false);
+        };
+        let Some((_, Value::Record(vm))) = top.iter().find(|(k, _)| *k == "vm") else {
+            return Ok(false);
+        };
+        let Some((_, Value::Int(cu))) = vm.iter().find(|(k, _)| *k == "cu") else {
+            return Ok(false);
+        };
+        let Some((_, Value::Bytes(mem))) = vm.iter().find(|(k, _)| *k == "mem") else {
+            return Ok(false);
+        };
+        Ok(tag == "exec" && *cu >= BigInt::from(10) && !mem.is_empty())
+    };
+
+    let mut shrinker =
+        Shrinker::new(outer, &["tag", "vm"], &[]).expect("top-level fields match outer record");
+    let Outcome::Reduced { witness, .. } = drive(&mut shrinker, kept) else {
+        panic!("expected reduced nested record");
+    };
+    let expected = Value::record(vec![
+        ("tag".into(), Value::Str("exec".into())),
+        (
+            "vm".into(),
+            Value::record(vec![
+                ("cu".into(), big("10")),
+                ("mem".into(), Value::Bytes(vec![0xaa])),
+            ])
+            .unwrap(),
+        ),
+    ])
+    .unwrap();
+    assert_eq!(witness, expected);
+}
+
 /// The field list must name exactly the record's fields, once each, and a
 /// non-record value takes no fields at all.
 #[test]
@@ -631,5 +720,41 @@ fn candidates_follow_the_callers_order_not_the_wire_order() {
         to_pilot_line(&witness_expected),
         "the witness keeps the record's wire order: {}",
         to_pilot_line(&witness),
+    );
+}
+
+#[test]
+fn finite_floats_try_same_sign_zero_once() {
+    let as_value = |n| Value::Float(diffo_core::value::Float::new(n));
+    for n in [-1.5, f64::from_bits(1), f64::MAX] {
+        let mut shrinker = Shrinker::new(as_value(n), &[], &[]).unwrap();
+        let zero = as_value(0.0_f64.copysign(n));
+        assert_eq!(shrinker.next_candidate(), Some(&zero));
+        shrinker.accept();
+        assert_eq!(shrinker.next_candidate(), None);
+        assert_eq!(shrinker.best(), &zero);
+    }
+    for n in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut shrinker = Shrinker::new(as_value(n), &[], &[]).unwrap();
+        assert_eq!(shrinker.next_candidate(), None);
+    }
+}
+
+#[test]
+fn optional_record_collapse_skips_children_and_visits_next_field() {
+    let inner = Value::record(vec![("delta".into(), big("7"))]).unwrap();
+    let sample = Value::record(vec![("extra".into(), inner), ("count".into(), big("9"))]).unwrap();
+    let mut shrinker = Shrinker::new(sample, &["extra", "count"], &["extra"]).unwrap();
+    let outcome = drive(&mut shrinker, |_| Ok(true));
+    assert_eq!(
+        outcome,
+        Outcome::Reduced {
+            attempts: 2,
+            witness: Value::record(vec![
+                ("extra".into(), Value::None),
+                ("count".into(), zero())
+            ])
+            .unwrap(),
+        }
     );
 }

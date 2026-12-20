@@ -2,7 +2,7 @@
 # When do proofs rule out a difference?
 
 The definitions and proofs behind `docs/method/problem-definition.md`.
-It is not a default target. Check it by hand, in this directory:
+The default build includes this module. To check it separately, run
 
     lake build Metatheory
 
@@ -415,49 +415,228 @@ inputs decoding to the same `x` are equivalent in the induced PER. -/
 structure PartialDecoder (X₀ : Type u) (X : Type v) where
   decode : X₀ → Option X
 
-def PartialDecoder.rel (d : PartialDecoder X₀ X) (x₀ : X₀) (x : X) : Prop :=
+def PartialDecoder.rel {X₀ : Type u} {X : Type v}
+    (d : PartialDecoder X₀ X) (x₀ : X₀) (x : X) : Prop :=
   d.decode x₀ = some x
 
-def PartialDecoder.per (d : PartialDecoder X₀ X) : PER X₀ where
+def PartialDecoder.per {X₀ : Type u} {X : Type v}
+    (d : PartialDecoder X₀ X) : PER X₀ where
   rel a b := ∃ x, d.decode a = some x ∧ d.decode b = some x
   symm := fun ⟨x, ha, hb⟩ => ⟨x, hb, ha⟩
   trans := fun ⟨x, ha, hb⟩ ⟨x', hb', hc⟩ => by
     have hx : x = x' := Option.some.inj (hb.symm.trans hb')
     exact ⟨x, ha, hx ▸ hc⟩
 
-theorem PartialDecoder.dom_iff_some (d : PartialDecoder X₀ X) (x₀ : X₀) :
+theorem PartialDecoder.dom_iff_some {X₀ : Type u} {X : Type v}
+    (d : PartialDecoder X₀ X) (x₀ : X₀) :
     d.per.dom x₀ ↔ ∃ x, d.rel x₀ x :=
   ⟨fun ⟨x, hx, _⟩ => ⟨x, hx⟩, fun ⟨x, hx⟩ => ⟨x, hx, hx⟩⟩
 
-theorem PartialDecoder.junk_iff_none (d : PartialDecoder X₀ X) (x₀ : X₀) :
+theorem PartialDecoder.junk_iff_none {X₀ : Type u} {X : Type v}
+    (d : PartialDecoder X₀ X) (x₀ : X₀) :
     (¬ ∃ x, d.rel x₀ x) ↔ d.decode x₀ = none := by
   cases h : d.decode x₀ with
   | none => simp [PartialDecoder.rel, h]
   | some x => simp [PartialDecoder.rel, h]
 
-theorem PartialDecoder.functional (d : PartialDecoder X₀ X) {x₀ : X₀} {x₁ x₂ : X}
+theorem PartialDecoder.functional {X₀ : Type u} {X : Type v}
+    (d : PartialDecoder X₀ X) {x₀ : X₀} {x₁ x₂ : X}
     (h₁ : d.rel x₀ x₁) (h₂ : d.rel x₀ x₂) : x₁ = x₂ :=
   Option.some.inj (h₁.symm.trans h₂)
 
-/-- A partial Galois insertion (partial retraction) between concrete values
-`X₀` and model values `X`: every model value encodes to a concrete value that
-decodes back to it, while malformed concrete values may decode to `none` and
-distinct encodings of the same model value are equated by the induced PER. -/
-structure PartialGalois (X₀ : Type u) (X : Type v) extends PartialDecoder X₀ X where
+/-- A strict partial section-retraction between concrete values `X₀` and model
+values `X`: every model value encodes to a concrete value that decodes back to
+it on the nose (`decode (encode x) = some x`), while malformed concrete values
+may decode to `none` and distinct encodings of the same model value are equated
+by the induced PER.
+
+This is the special case of Kappelmann's `PartialGaloisEquiv` where the right
+relation is strict equality `Eq` (Lemma 1–2 of Kappelmann 2023/2025). -/
+structure PartialRetraction (X₀ : Type u) (X : Type v) extends PartialDecoder X₀ X where
   encode : X → X₀
   decode_encode : ∀ x, decode (encode x) = some x
 
-theorem PartialGalois.rel_encode (g : PartialGalois X₀ X) (x : X) :
+theorem PartialRetraction.rel_encode {X₀ : Type u} {X : Type v}
+    (g : PartialRetraction X₀ X) (x : X) :
     g.rel (g.encode x) x :=
   g.decode_encode x
 
-theorem PartialGalois.per_roundtrip (g : PartialGalois X₀ X) {x₀ : X₀} {x : X}
+theorem PartialRetraction.per_roundtrip {X₀ : Type u} {X : Type v}
+    (g : PartialRetraction X₀ X) {x₀ : X₀} {x : X}
     (h : g.decode x₀ = some x) : g.per.rel x₀ (g.encode x) :=
   ⟨x, h, g.decode_encode x⟩
 
-theorem PartialGalois.rightTotal (g : PartialGalois X₀ X) (x : X) :
+theorem PartialRetraction.rightTotal {X₀ : Type u} {X : Type v}
+    (g : PartialRetraction X₀ X) (x : X) :
     ∃ x₀, g.rel x₀ x :=
   ⟨g.encode x, g.decode_encode x⟩
+
+/-! ### Kappelmann (2023/2025) Partial Galois Connections and Equivalences -/
+
+/-- Left domain of a binary relation (`in_dom R x`). -/
+def inDom {α : Type u} {β : Type v} (R : α → β → Prop) (x : α) : Prop :=
+  ∃ y, R x y
+
+/-- Right codomain of a binary relation (`in_codom R y`). -/
+def inCodom {α : Type u} {β : Type v} (R : α → β → Prop) (y : β) : Prop :=
+  ∃ x, R x y
+
+/-- Field of a homogeneous relation (`in_field R x`). -/
+def inField {α : Type u} (R : α → α → Prop) (x : α) : Prop :=
+  inDom R x ∨ inCodom R x
+
+/-- Monotonicity of a function `f : α → β` from relation `L` to relation `R`
+(Kappelmann §3.2 Eq. 11: `(≤L) ⇛m (≤R) f`). -/
+def MonotoneRel {α : Type u} {β : Type v} (L : α → α → Prop) (R : β → β → Prop)
+    (f : α → β) : Prop :=
+  ∀ x₁ x₂, L x₁ x₂ → R (f x₁) (f x₂)
+
+/-- Asymmetric Galois relator induced by `(≤L, ≤R, R)` (Kappelmann §3.3 Eq. 14):
+`Galois (≤L) (≤R) r x y := in_codom (≤R) y ∧ x ≤L r y`. -/
+def GaloisRel {X₀ : Type u} {X : Type v}
+    (L_le : X₀ → X₀ → Prop) (R_le : X → X → Prop) (R : X → X₀)
+    (x₀ : X₀) (x : X) : Prop :=
+  inCodom R_le x ∧ L_le x₀ (R x)
+
+/-- Kappelmann's Partial Galois Connection `(≤L) ⊣ (≤R) L R` (Kappelmann §3.4
+Eqs. 15–16): does NOT require `L_le` or `R_le` to be equality, nor total
+orders, nor `R (L x₀) = x₀` or `L (R x) = x`. -/
+structure PartialGaloisConnection (X₀ : Type u) (X : Type v) where
+  L_le : X₀ → X₀ → Prop
+  R_le : X → X → Prop
+  L : X₀ → X
+  R : X → X₀
+  /-- Partial Galois property `(≤L) E (≤R) L R` (Eq. 15). -/
+  galois_prop : ∀ x₀ x, inDom L_le x₀ → inCodom R_le x → (R_le (L x₀) x ↔ L_le x₀ (R x))
+  /-- Monotonicity of `L` (`(≤L) ⇛m (≤R) L`). -/
+  L_mono : MonotoneRel L_le R_le L
+  /-- Monotonicity of `R` (`(≤R) ⇛m (≤L) R`). -/
+  R_mono : MonotoneRel R_le L_le R
+
+/-- The Galois relator `G.galoisRel : X₀ → X → Prop` associated with `G`. -/
+def PartialGaloisConnection.galoisRel {X₀ : Type u} {X : Type v}
+    (G : PartialGaloisConnection X₀ X) : X₀ → X → Prop :=
+  GaloisRel G.L_le G.R_le G.R
+
+theorem PartialGaloisConnection.galoisRel_iff_right {X₀ : Type u} {X : Type v}
+    (G : PartialGaloisConnection X₀ X) {x₀ : X₀} {x : X} (hx₀ : inDom G.L_le x₀) :
+    G.galoisRel x₀ x ↔ inCodom G.R_le x ∧ G.R_le (G.L x₀) x :=
+  ⟨fun ⟨hc, hl⟩ => ⟨hc, (G.galois_prop x₀ x hx₀ hc).mpr hl⟩,
+   fun ⟨hc, hr⟩ => ⟨hc, (G.galois_prop x₀ x hx₀ hc).mp hr⟩⟩
+
+/-- Unit law on `L_le`: whenever `x₀ ≤L x₀'`, `x₀ ≤L R (L x₀')` (no reflexivity needed). -/
+theorem PartialGaloisConnection.unit {X₀ : Type u} {X : Type v}
+    (G : PartialGaloisConnection X₀ X) {x₀ x₀' : X₀} (h : G.L_le x₀ x₀') :
+    G.L_le x₀ (G.R (G.L x₀')) := by
+  have hr : G.R_le (G.L x₀) (G.L x₀') := G.L_mono x₀ x₀' h
+  exact (G.galois_prop x₀ (G.L x₀') ⟨x₀', h⟩ ⟨G.L x₀, hr⟩).mp hr
+
+/-- Unit law in terms of the Galois relator: `x₀ ≤L x₀' → G.galoisRel x₀ (L x₀')`. -/
+theorem PartialGaloisConnection.unit_galoisRel {X₀ : Type u} {X : Type v}
+    (G : PartialGaloisConnection X₀ X) {x₀ x₀' : X₀} (h : G.L_le x₀ x₀') :
+    G.galoisRel x₀ (G.L x₀') :=
+  ⟨⟨G.L x₀, G.L_mono x₀ x₀' h⟩, G.unit h⟩
+
+/-- Counit law on `R_le`: whenever `y' ≤R y`, `L (R y') ≤R y` (no reflexivity needed). -/
+theorem PartialGaloisConnection.counit {X₀ : Type u} {X : Type v}
+    (G : PartialGaloisConnection X₀ X) {y' y : X} (h : G.R_le y' y) :
+    G.R_le (G.L (G.R y')) y := by
+  have hl : G.L_le (G.R y') (G.R y) := G.R_mono y' y h
+  exact (G.galois_prop (G.R y') y ⟨G.R y, hl⟩ ⟨y', h⟩).mpr hl
+
+/-- Unconditional characterization of the represented input domain of `G.galoisRel`:
+concrete input `x₀` has a model counterpart under `G.galoisRel` iff `inDom G.L_le x₀`. -/
+theorem PartialGaloisConnection.dom_galoisRel_iff {X₀ : Type u} {X : Type v}
+    (G : PartialGaloisConnection X₀ X) (x₀ : X₀) :
+    (∃ x, G.galoisRel x₀ x) ↔ inDom G.L_le x₀ :=
+  ⟨fun ⟨x, _, hl⟩ => ⟨G.R x, hl⟩,
+   fun ⟨x₀', h⟩ => ⟨G.L x₀', G.unit_galoisRel h⟩⟩
+
+/-- Correspondence induced by a pair of `PartialGaloisConnection`s via their
+asymmetric Galois relators. -/
+def PartialGaloisConnection.toCorrespondence {X₀ Y₀ X Y : Type}
+    (G_in : PartialGaloisConnection X₀ X) (G_out : PartialGaloisConnection Y₀ Y) :
+    Correspondence X₀ Y₀ X Y where
+  input := G_in.galoisRel
+  answer := G_out.galoisRel
+
+/-- Kappelmann's Partial Galois Equivalence `(≤L) ≡G (≤R) L R` (Kappelmann §3.4
+Eq. 17): a two-sided partial Galois connection `(≤L) ⊣ (≤R) L R ∧ (≤R) ⊣ (≤L) R L`. -/
+structure PartialGaloisEquiv (X₀ : Type u) (X : Type v)
+    extends PartialGaloisConnection X₀ X where
+  /-- Converse partial Galois property `(≤R) E (≤L) R L`. -/
+  galois_prop_inv : ∀ y x₀, inDom R_le y → inCodom L_le x₀ → (L_le (R y) x₀ ↔ R_le y (L x₀))
+
+/-- Flip a `PartialGaloisEquiv` from `X₀ ↔ X` to `X ↔ X₀`. -/
+def PartialGaloisEquiv.symm {X₀ : Type u} {X : Type v}
+    (E : PartialGaloisEquiv X₀ X) : PartialGaloisEquiv X X₀ where
+  L_le := E.R_le
+  R_le := E.L_le
+  L := E.R
+  R := E.L
+  galois_prop := E.galois_prop_inv
+  L_mono := E.R_mono
+  R_mono := E.L_mono
+  galois_prop_inv := E.galois_prop
+
+/-- Kappelmann Lemma 2 embeds a partial retraction into a Galois equivalence
+with left PER `g.per.rel` and right relation `Eq`. The total map `L` needs a
+fallback on undecodable inputs. The relator below is independent of it. -/
+def PartialRetraction.toPartialGaloisEquiv {X₀ : Type u} {X : Type v} [Inhabited X]
+    (g : PartialRetraction X₀ X) : PartialGaloisEquiv X₀ X where
+  L_le := g.per.rel
+  R_le := Eq
+  L x₀ := (g.decode x₀).getD default
+  R := g.encode
+  galois_prop := fun x₀ x ⟨_, _, hx₀, _⟩ _ => by
+    constructor
+    · intro hEq
+      have hdec : g.decode x₀ = some x := by
+        rw [hx₀] at hEq ⊢
+        simpa [Option.getD] using congrArg Option.some hEq
+      exact ⟨x, hdec, g.decode_encode x⟩
+    · rintro ⟨z, hz, hze⟩
+      have hzx : z = x := Option.some.inj (hze.symm.trans (g.decode_encode x))
+      rw [hz, hzx]; rfl
+  L_mono := fun _ _ ⟨_, ha, hb⟩ => by dsimp only; rw [ha, hb]
+  R_mono := fun y₁ y₂ h => by subst h; exact ⟨y₁, g.decode_encode y₁, g.decode_encode y₁⟩
+  galois_prop_inv := fun y x₀ _ ⟨_, _, _, hx₀⟩ => by
+    constructor
+    · rintro ⟨z, hzy, hzx₀⟩
+      have hyz : y = z := Option.some.inj ((g.decode_encode y).symm.trans hzy)
+      rw [hzx₀, hyz]; rfl
+    · intro hEq
+      have hdec : g.decode x₀ = some y := by
+        rw [hx₀] at hEq ⊢
+        simpa [Option.getD] using congrArg Option.some hEq.symm
+      exact ⟨y, g.decode_encode y, hdec⟩
+
+/-- Kappelmann Lemma 1: the Galois relator of `g.toPartialGaloisEquiv` agrees
+pointwise with `PartialDecoder.rel`. -/
+theorem PartialRetraction.toPartialGaloisEquiv_galoisRel_iff
+    {X₀ : Type u} {X : Type v} [Inhabited X]
+    (g : PartialRetraction X₀ X) (x₀ : X₀) (x : X) :
+    g.toPartialGaloisEquiv.galoisRel x₀ x ↔ g.rel x₀ x := by
+  constructor
+  · rintro ⟨_, z, hx₀, hze⟩
+    have hzx : z = x := Option.some.inj (hze.symm.trans (g.decode_encode x))
+    exact hzx ▸ hx₀
+  · intro h
+    exact ⟨⟨x, rfl⟩, x, h, g.decode_encode x⟩
+
+/-- Predicate Galois adjunction induced by `ρ.input` (matching `GaloisRefinement.ofRel`):
+`inputAlpha` is the existential image and `inputGamma` is the universal pullback. -/
+def Correspondence.inputAlpha (ρ : Correspondence X₀ Y₀ X Y) (P : X₀ → Prop) (x : X) : Prop :=
+  ∃ x₀, ρ.input x₀ x ∧ P x₀
+
+def Correspondence.inputGamma (ρ : Correspondence X₀ Y₀ X Y) (Q : X → Prop) (x₀ : X₀) : Prop :=
+  ∀ x, ρ.input x₀ x → Q x
+
+theorem Correspondence.input_galois_adj (ρ : Correspondence X₀ Y₀ X Y)
+    (P : X₀ → Prop) (Q : X → Prop) :
+    (∀ x, ρ.inputAlpha P x → Q x) ↔ (∀ x₀, P x₀ → ρ.inputGamma Q x₀) :=
+  ⟨fun h x₀ hp x hx => h x ⟨x₀, hx, hp⟩,
+   fun h x ⟨x₀, hx, hp⟩ => h x₀ hp x hx⟩
 
 /-- Six-way representation-aware taxonomy separating unrepresented concrete
 inputs (a gap in the model type `X` / input relation `ρ.input`) from
@@ -672,6 +851,26 @@ theorem refined_leavesOut_iff_decode_some {d : PartialDecoder X₀ X}
     refine ⟨h0, ⟨x, hx⟩, fun t ht x' hx' => ?_⟩
     have heq : x' = x := d.functional hx' hx
     exact heq ▸ hall t ht
+
+/-- For any Kappelmann `PartialGaloisConnection` correspondence (`ρ.input = G.galoisRel`),
+`unrepresentedInput` holds precisely when `T ≠ []` and `¬ inDom G.L_le x₀` —
+completely unconditionally (no reflexivity, symmetry, or retraction required). -/
+theorem refined_unrepresentedInput_iff_not_inDom_galois
+    {G : PartialGaloisConnection X₀ X} {ans : Y₀ → Y → Prop}
+    {T : List (Claim X Y)} {f : X₀ → Y₀} {m : X → Y} {x₀ : X₀} :
+    RefinedReason.unrepresentedInput.HoldsVia ⟨G.galoisRel, ans⟩ T f m x₀ ↔
+      T ≠ [] ∧ ¬ inDom G.L_le x₀ := by
+  simp only [RefinedReason.HoldsVia, G.dom_galoisRel_iff]
+
+/-- For a Kappelmann `PartialGaloisConnection` correspondence, `leavesOut` holds
+precisely when `T ≠ []`, `inDom G.L_le x₀` holds, and every claim excludes all
+Galois-related model values `(x, m x)`. -/
+theorem refined_leavesOut_iff_inDom_galois
+    {G : PartialGaloisConnection X₀ X} {ans : Y₀ → Y → Prop}
+    {T : List (Claim X Y)} {f : X₀ → Y₀} {m : X → Y} {x₀ : X₀} :
+    RefinedReason.leavesOut.HoldsVia ⟨G.galoisRel, ans⟩ T f m x₀ ↔
+      T ≠ [] ∧ inDom G.L_le x₀ ∧ ∀ t ∈ T, ∀ x, G.galoisRel x₀ x → ¬ t.pre x (m x) := by
+  simp only [RefinedReason.HoldsVia, G.dom_galoisRel_iff]
 
 /-- Non-redundancy (represented cases): at any represented discrepancy
 (`ρ.input x₀ x`, `ρ.answer (f x₀) y`, `y ≠ m x`, `¬ ρ.answer (f x₀) (m x)`),
@@ -1340,7 +1539,15 @@ end Metatheory
 #print axioms Metatheory.agree_via
 #print axioms Metatheory.PartialDecoder.dom_iff_some
 #print axioms Metatheory.PartialDecoder.junk_iff_none
-#print axioms Metatheory.PartialGalois.per_roundtrip
+#print axioms Metatheory.PartialRetraction.per_roundtrip
+#print axioms Metatheory.PartialGaloisConnection.galoisRel_iff_right
+#print axioms Metatheory.PartialGaloisConnection.unit
+#print axioms Metatheory.PartialGaloisConnection.unit_galoisRel
+#print axioms Metatheory.PartialGaloisConnection.counit
+#print axioms Metatheory.PartialGaloisConnection.dom_galoisRel_iff
+#print axioms Metatheory.PartialRetraction.toPartialGaloisEquiv
+#print axioms Metatheory.PartialRetraction.toPartialGaloisEquiv_galoisRel_iff
+#print axioms Metatheory.Correspondence.input_galois_adj
 #print axioms Metatheory.refined_exhaustive_via
 #print axioms Metatheory.refined_overlap_via
 #print axioms Metatheory.unrepresentedInput_exclusive
@@ -1354,6 +1561,8 @@ end Metatheory
 #print axioms Metatheory.refined_via_same
 #print axioms Metatheory.refined_unrepresentedInput_iff_decode_none
 #print axioms Metatheory.refined_leavesOut_iff_decode_some
+#print axioms Metatheory.refined_unrepresentedInput_iff_not_inDom_galois
+#print axioms Metatheory.refined_leavesOut_iff_inDom_galois
 #print axioms Metatheory.refined_none_redundant_represented
 #print axioms Metatheory.refined_unrepresentedInput_sole
 #print axioms Metatheory.refined_none_redundant

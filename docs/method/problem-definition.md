@@ -69,7 +69,11 @@ An input relation and an answer relation say which model values stand for a valu
 
 For an original input, we check the model's claim at each corresponding model input. A matching model value that breaks the claim is a witness against the original's answer. If several values match, the answer passes this check only if the claim holds for every such reading. With equality for both relations, we get the single-call definitions back.
 
-If no model input stands for the original's input, a nonempty list of claims leaves it out. If the original's answer has no model counterpart, the claims cannot tell us whether that answer breaks them. The argument that theorems rule out a difference needs a counterpart for the original's answer. It also needs the answer relation to treat answers that count as equal under the comparison policy alike.
+With a nonempty list of claims, the five reasons group two cases under `leavesOut`. The refined classification calls the first `unrepresentedInput` when the original input has no model representative. It keeps `leavesOut` for an input with at least one representative where every claim's precondition fails on every corresponding model outcome. With no claims, both classifications give `noTheorem`.
+
+If the original's answer has no model counterpart, the claims cannot tell us whether that answer breaks them. The argument that theorems rule out a difference needs a counterpart for the original's answer. It also needs the answer relation to treat answers that count as equal under the comparison policy alike.
+
+The [list example](../../lean/Tests/Relators.lean) relates bounded lists by set membership. A partial decoder can map several encodings to one model value. The partial Galois equivalence also lets one input, `[1]`, correspond to both `[1]` and `[1, 1]`. No partial retraction can induce that relation on these types. A function such as maximum still respects the relation because order and duplicates do not change its result.
 
 ## What does the definition not cover?
 
@@ -83,10 +87,10 @@ If no model input stands for the original's input, a nonempty list of claims lea
 
 ## How can the proofs be checked?
 
-The proofs are in [`lean/Metatheory.lean`](../../lean/Metatheory.lean) and need only Lean. They are not part of the default build or of any automatic check:
+The default Lean build includes [`Metatheory.lean`](../../lean/Metatheory.lean). To check the proofs and the examples together, run
 
 ```sh
-cd lean && lake build Metatheory
+cd lean && lake build Metatheory Tests
 ```
 
 | Statement | Name in the file |
@@ -107,5 +111,8 @@ cd lean && lake build Metatheory
 | A claim about every sequence of operations is a claim about every reachable state | `invariant_trueOf`, `invariant_observes` |
 | The reasons cover different representations, and equality recovers the original definitions | `exhaustive_via`, `overlap_via`, `via_same` |
 | The theorems can still rule out differences across representations | `agree_via` |
+| The six reasons cover every input and project to the five reasons | `refined_exhaustive_via`, `reason_holdsVia_iff_refined` |
+| A partial retraction with an inhabited model embeds with equality on the right | `PartialRetraction.toPartialGaloisEquiv_galoisRel_iff` |
+| A discrepancy between equal-length traces with related initial states has a first failing step | `kripke_first_divergence` |
 
 The proofs verify mechanically that the five-reason classification is exhaustive and non-redundant.

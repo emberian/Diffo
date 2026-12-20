@@ -105,7 +105,7 @@ Key protocol details:
 - `check_q` sends the original's whole answer, so that an error can be the result that Q is asked about.
 - In fuzz mode the executor sends `{"op":"fuzz","unit":"…","data":"<hex>"}`; the generator maps the bytes to at most one tagged sample. `generate(seed, count)` is the separate batch interface for random mode.
 
-An `ok` result can contain an integer, string, bool, none, or lists and tuples nested over those types. `list` and `tuple` are distinct; comparison preserves length, order and duplicates. The input codec also admits bytes, floats and records, which are not currently accepted as `ok` outputs.
+An `ok` result can contain any tagged value, including bytes, floats and nested records. Lists and tuples use distinct tags and compare element by element. Records compare by field name and value regardless of field order. Floats compare by bits after NaN normalization, so the two signed zeros differ.
 
 A worker that crashes, hangs, sends two lines, or sends a line that is not one of these answers has not answered. The tool records an incident about the process, kills it, and starts a fresh one for the next request. An incident is never counted as a result of either side.
 
@@ -142,6 +142,20 @@ new = ["ValueError:"]
 ```
 
 `diffo-core` rejects unknown keys in `compare.toml` so policies remain explicit. Adapter check 4 (a planted change in the Lean code must be detected) also guards against drivers or policies that equate distinct outcomes.
+
+## Using lean-audit reports
+
+Import `Diffo.AutoClassify` alongside the module under test. The optional file argument supplies candidates from `lean-audit twins --json` in place of local fingerprint discovery.
+
+```lean
+#diffo_autoclassify Demo.sum using "audit.json"
+```
+
+The file can be a native twins report, a native proof report, or a JSON object with those reports under `twins` and `proofHealth`. The proof report can include `mutate`. Use reports for the same source revision. Diffo joins declarations by fully qualified name across toolchains. It rejects reports with recorded errors.
+
+For repeated observations, parse the JSON once with `Diffo.AutoClassify.importLeanAuditTwinsJson`. Pass the result and a cached `TheoremIndex` to `classifyWithAudit`. This pure function needs no Lean environment. To build the index locally, call `discoverTheoremIndex` once with the tested names and their peers. An empty index means the supplied scope contains no direct theorem statements. The JSON alone cannot establish which definitions occur in a theorem.
+
+The report keeps proof dependencies, premise warnings and mutation survivors with the definition or peer they concern. An exact structural cluster can span unfolded helpers. It does not establish alpha equivalence. A candidate copy only explains a discrepancy as `otherCopy` when its claim breaks on the tested output. The executable classifier's soundness theorem applies to concrete decidable claims. The environment report depends on the selected scope and supplied observations.
 
 ## Coverage-guided fuzzing
 
@@ -223,6 +237,8 @@ findings/0007-rangeNewLength-spec_excludes_input/
 | `diffo check-input-types` | Compares a saved driver input type against the generator writer's independent type without executing either worker |
 
 ### How to supply adapter checks
+
+The four checks in `check-adapter` cover codec round trips, determinism, cited examples and sensitivity to planted changes. The seven checks in Figure 5 also require evidence that the drivers build and respond, invoke the intended implementations, and reach real comparisons on a stated share of inputs. The four adapter verdicts alone cannot certify those three requirements.
 
 Put cited examples in `adapter-fixtures.json`. Add uncited run inputs under `"probes"`, each with `unit`, `theorem` and `value`. Checks 2 and 4 run the probes after the cited examples. Check 1 echoes their values. Check 3 uses only the cited examples.
 

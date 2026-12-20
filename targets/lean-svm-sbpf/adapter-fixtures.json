@@ -1,0 +1,284 @@
+{
+  "test_root": "tests",
+  "echo": [
+    {"none": null},
+    {"bool": false},
+    {"bool": true},
+    {"int": "0"},
+    {"int": "18446744073709551615"},
+    {"bytes": ""},
+    {"bytes": "b4000000ee0b00009500000000000000"},
+    {"float": "0x1.8p+1"},
+    {"float": "-0x0p+0"},
+    {"str": "ok"},
+    {"record": {
+      "status": {"str": "ok"},
+      "r0": {"int": "42"},
+      "cu_rem": {"int": "8"},
+      "mem_out": {"bytes": "deadbeef"}
+    }}
+  ],
+  "fixtures": [
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "b4000000ee0b00009500000000000000"}}},
+      "source": "verifier.rs:72",
+      "quote": "mov32 r0, 0xBEE",
+      "expect": true
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "dc01000003000000b7010000000000009500000000000000"}}},
+      "source": "verifier.rs:123",
+      "quote": "0xdc, 0x01, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, //",
+      "expect": "reject"
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "18000000887766558500000000000000"}}},
+      "source": "verifier.rs:143",
+      "quote": "0x18, 0x00, 0x00, 0x00, 0x88, 0x77, 0x66, 0x55, //",
+      "expect": "reject"
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "1800000088776655"}}},
+      "source": "verifier.rs:160",
+      "quote": "let prog = &[0x18, 0x00, 0x00, 0x00, 0x88, 0x77, 0x66, 0x55];",
+      "expect": "reject"
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "b70a0000010000009500000000000000"}}},
+      "source": "verifier.rs:374",
+      "quote": "mov r10, 1",
+      "expect": "reject"
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "b4000000010000009500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "2"}
+      }},
+      "source": "execution.rs:45",
+      "quote": "mov32 r0, 1",
+      "expect": {"record": {
+        "status": {"str": "ok"},
+        "r0": {"int": "1"},
+        "cu_rem": {"int": "0"},
+        "mem_out": {"bytes": ""}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "b4000000ffffffff9500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "2"}
+      }},
+      "source": "execution.rs:54",
+      "quote": "mov32 r0, -1",
+      "expect": {"record": {
+        "status": {"str": "ok"},
+        "r0": {"int": "4294967295"},
+        "cu_rem": {"int": "0"},
+        "mem_out": {"bytes": ""}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "b7000000ffffffff9500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "2"}
+      }},
+      "source": "execution.rs:100",
+      "quote": "mov64 r0, -1",
+      "expect": {"record": {
+        "status": {"str": "ok"},
+        "r0": {"int": "18446744073709551615"},
+        "cu_rem": {"int": "0"},
+        "mem_out": {"bytes": ""}
+      }}
+    }
+  ],
+  "probes": [
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": ""}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "010203"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "9500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "0500ffff00000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "7b1af8ff000000007afaf0ff07000000bf000000000000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "bf0b0000000000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "bfb00000000000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "bfa00000000000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "37000000000000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "97000000000000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "370000000200000097000000030000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "640000001f000000770000003f000000c7000000000000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "64000000200000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "77000000400000009500000000000000"}}}
+    },
+    {
+      "unit": "verify_v3",
+      "theorem": "LeanSVM.SBPF.RequisiteVerifier.verifyProgram_size_aligned",
+      "value": {"record": {"text": {"bytes": "c7000000ffffffff9500000000000000"}}}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "9500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "0"}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "9500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "1"}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "b7010000fbffffff84010000000000001601020005000000b7000000630000009500000000000000b702000078563412dc02000020000000bf200000000000009500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "20"}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "b703000011223344d403000010000000dc03000010000000dc03000040000000d403000020000000bf300000000000009500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "20"}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "b7030000050000002603010005000000070000000100000036030100050000000700000002000000a6030100050000000700000004000000b60301000500000007000000080000009500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "30"}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "b7030000ffffffff66030100ffffffff070000000100000076030100ffffffff0700000002000000c6030100ffffffff0700000004000000d6030100ffffffff07000000080000004603010001000000070000001000000056030100ffffffff07000000200000009500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "40"}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "180300002000000000000000010000008d030000000000009500000000000000b70000002a0000009500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "20"}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "8d030000000000009500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": ""},
+        "cu": {"int": "20"}
+      }}
+    },
+    {
+      "unit": "exec_v3",
+      "theorem": "LeanSVM.SBPF.V3Machine.v3_agrees_with_raw",
+      "value": {"record": {
+        "text": {"bytes": "7b2100000000000079100000000000009500000000000000"},
+        "rodata": {"bytes": ""},
+        "mem_in": {"bytes": "0000000000000000"},
+        "cu": {"int": "10"}
+      }}
+    }
+  ]
+}

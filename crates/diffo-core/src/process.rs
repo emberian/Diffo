@@ -165,6 +165,24 @@ impl Worker {
         self
     }
 
+    /// Clones this worker's command, working directory, environment, and
+    /// startup timeout into a fresh unstarted worker with an extra environment
+    /// variable set (for example `DIFFO_MUTANT_ID` during zero-rebuild mutant
+    /// qualification).
+    pub fn fork_with_env(&self, key: impl Into<OsString>, value: impl Into<OsString>) -> Worker {
+        let mut env = self.env.clone();
+        env.push((key.into(), value.into()));
+        Worker {
+            argv: self.argv.clone(),
+            cwd: self.cwd.clone(),
+            env,
+            startup_check: None,
+            startup_timeout: self.startup_timeout,
+            startup_cost: self.startup_cost,
+            running: None,
+        }
+    }
+
     /// Confirms each future process has started before sending it normal requests.
     ///
     /// A failed exchange, malformed reply, or rejected answer is a startup error.

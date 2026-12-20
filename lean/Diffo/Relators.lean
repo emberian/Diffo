@@ -208,10 +208,47 @@ theorem prod_junk_iff {A₀ : Type u₁} {A : Type v₁} {B₀ : Type u₂} {B :
     · exact hja (prod_dom_iff.mp hdom).1
     · exact hjb (prod_dom_iff.mp hdom).2
 
+/-- Dependent function relator over heterogeneous Π-types `(x₀ : X₀) → Y₀ x₀`
+and `(x : X) → Y x`: related inputs (with witness `hx : R₁ x₀ x`) map to
+outputs related by `R₂ x₀ x hx`. -/
+def darr {X₀ : Type u₁} {X : Type v₁} {Y₀ : X₀ → Type u₂} {Y : X → Type v₂}
+    (R₁ : X₀ → X → Prop) (R₂ : ∀ x₀ x, R₁ x₀ x → Y₀ x₀ → Y x → Prop) :
+    ((x₀ : X₀) → Y₀ x₀) → ((x : X) → Y x) → Prop :=
+  fun f m => ∀ x₀ x (hx : R₁ x₀ x), R₂ x₀ x hx (f x₀) (m x)
+
+/-- Kappelmann §3.2 Eq. (10) dependent function relator `[x y :: R] ⇛ S` for
+simply-typed codomains whose relation `S` depends on both inputs. -/
+def darrSimple {X₀ : Type u₁} {X : Type v₁} {Y₀ : Type u₂} {Y : Type v₂}
+    (R₁ : X₀ → X → Prop) (R₂ : X₀ → X → Y₀ → Y → Prop) :
+    (X₀ → Y₀) → (X → Y) → Prop :=
+  fun f m => ∀ x₀ x, R₁ x₀ x → R₂ x₀ x (f x₀) (m x)
+
+/-- Kappelmann §3.2 Eq. (13) conditional dependent function relator `[x y :: R | B] ⇛ S`. -/
+def darrCond {X₀ : Type u₁} {X : Type v₁} {Y₀ : X₀ → Type u₂} {Y : X → Type v₂}
+    (R₁ : X₀ → X → Prop) (B : X₀ → X → Prop)
+    (R₂ : ∀ x₀ x, R₁ x₀ x → B x₀ x → Y₀ x₀ → Y x → Prop) :
+    ((x₀ : X₀) → Y₀ x₀) → ((x : X) → Y x) → Prop :=
+  fun f m => ∀ x₀ x (hx : R₁ x₀ x) (hb : B x₀ x), R₂ x₀ x hx hb (f x₀) (m x)
+
+/-- Kappelmann §3.2 Eq. (12) non-dependent monotone function relator `R ⇛⊕ S`. -/
+def monotoneFunRel {A : Type u₁} {B : Type u₂}
+    (R : A → A → Prop) (S : B → B → Prop) (f g : A → B) : Prop :=
+  Rel.arr R S f g ∧ MonotoneRel R S f ∧ MonotoneRel R S g
+
+/-- Kappelmann §3.2 Eq. (12) dependent monotone function relator `[x y :: R] ⇛⊕ S`. -/
+def darrMonotone {A : Type u₁} {B : Type u₂}
+    (R : A → A → Prop) (S : A → A → B → B → Prop) (f g : A → B) : Prop :=
+  darrSimple R S f g ∧ darrSimple R S f f ∧ darrSimple R S g g
+
+theorem darr_nondep {X₀ : Type u₁} {X : Type v₁} {Y₀ : Type u₂} {Y : Type v₂}
+    (R₁ : X₀ → X → Prop) (R₂ : Y₀ → Y → Prop) (f : X₀ → Y₀) (m : X → Y) :
+    Rel.darr R₁ (fun _ _ _ => R₂) f m ↔ Rel.arr R₁ R₂ f m :=
+  Iff.rfl
+
 end Rel
 
-/-- Partial Galois codec between raw bytes (`ByteArray`) and a decoded model record `X`. -/
-abbrev ByteCodec (X : Type) := PartialGalois ByteArray X
+/-- Strict partial-retraction codec between raw bytes (`ByteArray`) and a decoded model record `X`. -/
+abbrev ByteCodec (X : Type) := PartialRetraction ByteArray X
 
 /-! ## Typeclass-driven `ValRel` hierarchy -/
 
@@ -225,15 +262,32 @@ abbrev ValRel.arr {X₀ X Y₀ Y : Type}
     (R_in : X₀ → X → Prop) (R_out : Y₀ → Y → Prop) : (X₀ → Y₀) → (X → Y) → Prop :=
   Rel.arr R_in R_out
 
+/-- Dependent higher-order function relator alias exposed directly under `ValRel`. -/
+abbrev ValRel.darr {X₀ X : Type} {Y₀ : X₀ → Type} {Y : X → Type}
+    (R_in : X₀ → X → Prop) (R_out : ∀ x₀ x, R_in x₀ x → Y₀ x₀ → Y x → Prop) :
+    ((x₀ : X₀) → Y₀ x₀) → ((x : X) → Y x) → Prop :=
+  Rel.darr R_in R_out
+
 /-- Construct a `ValRel` from a `PartialDecoder` (raw concrete input → optional model value). -/
 @[instance_reducible]
 def ValRel.ofDecoder {X₀ X : Type} (d : PartialDecoder X₀ X) : ValRel X₀ X :=
   ⟨d.rel⟩
 
-/-- Construct a `ValRel` from a `PartialGalois` / `ByteCodec`. -/
+/-- Construct a `ValRel` from a `PartialRetraction` / `ByteCodec`. -/
 @[instance_reducible]
-def ValRel.ofGalois {X₀ X : Type} (g : PartialGalois X₀ X) : ValRel X₀ X :=
+def ValRel.ofRetraction {X₀ X : Type} (g : PartialRetraction X₀ X) : ValRel X₀ X :=
   ⟨g.rel⟩
+
+/-- Construct a `ValRel` from Kappelmann's `PartialGaloisConnection` via its
+asymmetric `GaloisRel`. -/
+@[instance_reducible]
+def ValRel.ofGaloisConnection {X₀ X : Type} (G : PartialGaloisConnection X₀ X) : ValRel X₀ X :=
+  ⟨G.galoisRel⟩
+
+/-- Construct a `ValRel` from Kappelmann's `PartialGaloisEquiv` via its `GaloisRel`. -/
+@[instance_reducible]
+def ValRel.ofGaloisEquiv {X₀ X : Type} (E : PartialGaloisEquiv X₀ X) : ValRel X₀ X :=
+  ⟨E.galoisRel⟩
 
 /-- Construct a `ValRel` from a `PER` into its well-formed quotient. -/
 @[instance_reducible]
@@ -838,6 +892,658 @@ def _root_.Metatheory.KripkeRel.prod {W : Type} [Preorder W]
   sim_mono hw h := ⟨K₁.sim_mono hw h.1, K₂.sim_mono hw h.2⟩
   obsRel_mono hw h := ⟨K₁.obsRel_mono hw h.1, K₂.obsRel_mono hw h.2⟩
 
+/-! ## Kappelmann (2023/2025) Closure of `PartialGaloisConnection` & `PartialGaloisEquiv` -/
+
+section KappelmannClosure
+
+/-- Non-dependent function-space closure of `PartialGaloisConnection` (Kappelmann §4.1):
+lifts `G₁ : A₀ ↔ A` and `G₂ : B₀ ↔ B` to a `PartialGaloisConnection` between
+`Rel.monotoneFunRel G₁.L_le G₂.L_le` and `Rel.monotoneFunRel G₁.R_le G₂.R_le`
+with `L f := G₂.L ∘ f ∘ G₁.R` and `R g := G₂.R ∘ g ∘ G₁.L`. -/
+def _root_.Metatheory.PartialGaloisConnection.arr {A₀ A B₀ B : Type}
+    (G₁ : PartialGaloisConnection A₀ A) (G₂ : PartialGaloisConnection B₀ B)
+    (hL₁_refl : ∀ x, inDom G₁.L_le x → G₁.L_le x x)
+    (hL₂_trans : ∀ {a b c}, G₂.L_le a b → G₂.L_le b c → G₂.L_le a c)
+    (hR₂_trans : ∀ {a b c}, G₂.R_le a b → G₂.R_le b c → G₂.R_le a c) :
+    PartialGaloisConnection (A₀ → B₀) (A → B) where
+  L_le := Rel.monotoneFunRel G₁.L_le G₂.L_le
+  R_le := Rel.monotoneFunRel G₁.R_le G₂.R_le
+  L f a := G₂.L (f (G₁.R a))
+  R g a₀ := G₂.R (g (G₁.L a₀))
+  L_mono := fun f₁ f₂ ⟨hfg, hf, hg⟩ =>
+    ⟨fun a₁ a₂ ha => G₂.L_mono _ _ (hfg _ _ (G₁.R_mono a₁ a₂ ha)),
+     fun a₁ a₂ ha => G₂.L_mono _ _ (hf _ _ (G₁.R_mono a₁ a₂ ha)),
+     fun a₁ a₂ ha => G₂.L_mono _ _ (hg _ _ (G₁.R_mono a₁ a₂ ha))⟩
+  R_mono := fun g₁ g₂ ⟨hfg, hf, hg⟩ =>
+    ⟨fun a₁ a₂ ha => G₂.R_mono _ _ (hfg _ _ (G₁.L_mono a₁ a₂ ha)),
+     fun a₁ a₂ ha => G₂.R_mono _ _ (hf _ _ (G₁.L_mono a₁ a₂ ha)),
+     fun a₁ a₂ ha => G₂.R_mono _ _ (hg _ _ (G₁.L_mono a₁ a₂ ha))⟩
+  galois_prop := fun f g ⟨_, _, hf_mono, _⟩ ⟨_, _, _, hg_mono⟩ => by
+    constructor
+    · rintro ⟨harr, _, _⟩
+      refine ⟨?_, hf_mono, fun a₁ a₂ ha => G₂.R_mono _ _ (hg_mono _ _ (G₁.L_mono a₁ a₂ ha))⟩
+      intro a₁ a₂ ha
+      have ha₁_refl : G₁.L_le a₁ a₁ := hL₁_refl a₁ ⟨a₂, ha⟩
+      have hunit₁ : G₁.L_le a₁ (G₁.R (G₁.L a₁)) := G₁.unit ha₁_refl
+      have hstep1 : G₂.L_le (f a₁) (f (G₁.R (G₁.L a₁))) := hf_mono _ _ hunit₁
+      have hR1 : G₁.R_le (G₁.L a₁) (G₁.L a₂) := G₁.L_mono a₁ a₂ ha
+      have hmidR : G₂.R_le (G₂.L (f (G₁.R (G₁.L a₁)))) (g (G₁.L a₂)) := harr _ _ hR1
+      have hdom_f : inDom G₂.L_le (f (G₁.R (G₁.L a₁))) :=
+        ⟨f (G₁.R (G₁.L a₂)), hf_mono _ _ (G₁.R_mono _ _ hR1)⟩
+      have hcod_g : inCodom G₂.R_le (g (G₁.L a₂)) :=
+        ⟨g (G₁.L a₁), hg_mono _ _ hR1⟩
+      have hstep2 : G₂.L_le (f (G₁.R (G₁.L a₁))) (G₂.R (g (G₁.L a₂))) :=
+        (G₂.galois_prop _ _ hdom_f hcod_g).mp hmidR
+      exact hL₂_trans hstep1 hstep2
+    · rintro ⟨harr, _, _⟩
+      refine ⟨?_, fun a₁ a₂ ha => G₂.L_mono _ _ (hf_mono _ _ (G₁.R_mono a₁ a₂ ha)), hg_mono⟩
+      intro a₁ a₂ ha
+      have hRa : G₁.L_le (G₁.R a₁) (G₁.R a₂) := G₁.R_mono a₁ a₂ ha
+      have hRa₁_refl : G₁.L_le (G₁.R a₁) (G₁.R a₁) := hL₁_refl (G₁.R a₁) ⟨G₁.R a₂, hRa⟩
+      have hmidL : G₂.L_le (f (G₁.R a₁)) (G₂.R (g (G₁.L (G₁.R a₁)))) := harr _ _ hRa₁_refl
+      have hcounit : G₁.R_le (G₁.L (G₁.R a₁)) a₂ := G₁.counit ha
+      have hdom_f : inDom G₂.L_le (f (G₁.R a₁)) := ⟨_, hmidL⟩
+      have hcod_g : inCodom G₂.R_le (g (G₁.L (G₁.R a₁))) := by
+        have hself : G₁.R_le (G₁.L (G₁.R a₁)) (G₁.L (G₁.R a₁)) := G₁.L_mono _ _ hRa₁_refl
+        exact ⟨g (G₁.L (G₁.R a₁)), hg_mono _ _ hself⟩
+      have hstep1 : G₂.R_le (G₂.L (f (G₁.R a₁))) (g (G₁.L (G₁.R a₁))) :=
+        (G₂.galois_prop _ _ hdom_f hcod_g).mpr hmidL
+      have hstep2 : G₂.R_le (g (G₁.L (G₁.R a₁))) (g a₂) := hg_mono _ _ hcounit
+      exact hR₂_trans hstep1 hstep2
+
+/-- Kappelmann Theorem 2 (non-dependent function Galois-relator alignment):
+on monotone functions (`inDom L_fun f`, `inCodom R_fun g`), the Galois relator
+of `G₁.arr G₂` coincides identically with `Rel.arr G₁.galoisRel G₂.galoisRel`! -/
+theorem _root_.Metatheory.PartialGaloisConnection.galoisRel_arr_iff {A₀ A B₀ B : Type}
+    (G₁ : PartialGaloisConnection A₀ A) (G₂ : PartialGaloisConnection B₀ B)
+    (hL₁_refl : ∀ x, inDom G₁.L_le x → G₁.L_le x x)
+    (hR₁_refl : ∀ y, inCodom G₁.R_le y → G₁.R_le y y)
+    (hL₂_trans : ∀ {a b c}, G₂.L_le a b → G₂.L_le b c → G₂.L_le a c)
+    (hR₂_trans : ∀ {a b c}, G₂.R_le a b → G₂.R_le b c → G₂.R_le a c)
+    {f : A₀ → B₀} {g : A → B}
+    (hf : inDom (Rel.monotoneFunRel G₁.L_le G₂.L_le) f)
+    (hg : inCodom (Rel.monotoneFunRel G₁.R_le G₂.R_le) g) :
+    (G₁.arr G₂ hL₁_refl hL₂_trans hR₂_trans).galoisRel f g ↔
+      Rel.arr G₁.galoisRel G₂.galoisRel f g := by
+  have ⟨_, _, hf_mono, _⟩ := hf
+  have ⟨_, _, _, hg_mono⟩ := hg
+  constructor
+  · rintro ⟨_, harr, _, _⟩ a₀ a ⟨hcod_a, hl_a⟩
+    have ha_refl : G₁.R_le a a := hR₁_refl a hcod_a
+    have hcod_ga : inCodom G₂.R_le (g a) := ⟨g a, hg_mono a a ha_refl⟩
+    have hstep1 : G₂.L_le (f a₀) (G₂.R (g (G₁.L (G₁.R a)))) := harr a₀ (G₁.R a) hl_a
+    have hcounit : G₁.R_le (G₁.L (G₁.R a)) a := G₁.counit ha_refl
+    have hstep2 : G₂.L_le (G₂.R (g (G₁.L (G₁.R a)))) (G₂.R (g a)) :=
+      G₂.R_mono _ _ (hg_mono _ _ hcounit)
+    exact ⟨hcod_ga, hL₂_trans hstep1 hstep2⟩
+  · intro harr
+    refine ⟨hg, ?_, hf_mono, fun a₁ a₂ ha => G₂.R_mono _ _ (hg_mono _ _ (G₁.L_mono a₁ a₂ ha))⟩
+    intro a₁ a₂ ha
+    have hgal : G₁.galoisRel a₁ (G₁.L a₂) := G₁.unit_galoisRel ha
+    exact (harr a₁ (G₁.L a₂) hgal).2
+
+/-- Two-sided `PartialGaloisEquiv` closure under the non-dependent monotone
+function relator (Kappelmann §4.1 Theorem 1, non-dependent case). -/
+def _root_.Metatheory.PartialGaloisEquiv.arr {A₀ A B₀ B : Type}
+    (E₁ : PartialGaloisEquiv A₀ A) (E₂ : PartialGaloisEquiv B₀ B)
+    (hL₁_refl : ∀ x, inDom E₁.L_le x → E₁.L_le x x)
+    (hR₁_refl : ∀ y, inDom E₁.R_le y → E₁.R_le y y)
+    (hL₂_trans : ∀ {a b c}, E₂.L_le a b → E₂.L_le b c → E₂.L_le a c)
+    (hR₂_trans : ∀ {a b c}, E₂.R_le a b → E₂.R_le b c → E₂.R_le a c) :
+    PartialGaloisEquiv (A₀ → B₀) (A → B) :=
+  let fwd := E₁.toPartialGaloisConnection.arr E₂.toPartialGaloisConnection
+    hL₁_refl hL₂_trans hR₂_trans
+  let bwd := E₁.symm.toPartialGaloisConnection.arr E₂.symm.toPartialGaloisConnection
+    hR₁_refl hR₂_trans hL₂_trans
+  { fwd with galois_prop_inv := bwd.galois_prop }
+
+/-- Kappelmann §4.1 Eq. (19) & Theorem 1: Dependent function relator closure for
+`PartialGaloisEquiv` on partial preorders with inter-argument dependencies
+`L₂, R₂, l₂, r₂` satisfying Kappelmann's Monotonicity Conditions (i)–(iv). -/
+def _root_.Metatheory.PartialGaloisEquiv.darr {A₀ A B₀ B : Type}
+    (E₁ : PartialGaloisEquiv A₀ A)
+    (L₂ : A₀ → A₀ → B₀ → B₀ → Prop)
+    (R₂ : A → A → B → B → Prop)
+    (l₂ : A → A₀ → B₀ → B)
+    (r₂ : A₀ → A → B → B₀)
+    (hL₁_refl : ∀ x, inField E₁.L_le x → E₁.L_le x x)
+    (hL₁_trans : ∀ {a b c}, E₁.L_le a b → E₁.L_le b c → E₁.L_le a c)
+    (hR₁_refl : ∀ y, inField E₁.R_le y → E₁.R_le y y)
+    (hR₁_trans : ∀ {a b c}, E₁.R_le a b → E₁.R_le b c → E₁.R_le a c)
+    (hE₂ : ∀ a₀ a, E₁.galoisRel a₀ a → PartialGaloisEquiv B₀ B)
+    (hE₂_L_le : ∀ a₀ a (h : E₁.galoisRel a₀ a), (hE₂ a₀ a h).L_le = L₂ a₀ (E₁.R a))
+    (hE₂_R_le : ∀ a₀ a (h : E₁.galoisRel a₀ a), (hE₂ a₀ a h).R_le = R₂ (E₁.L a₀) a)
+    (hE₂_L : ∀ a₀ a (h : E₁.galoisRel a₀ a), (hE₂ a₀ a h).L = l₂ a a₀)
+    (hE₂_R : ∀ a₀ a (h : E₁.galoisRel a₀ a), (hE₂ a₀ a h).R = r₂ a₀ a)
+    -- Monotonicity condition (i): L₂ antimonotone in 1st arg, monotone in 2nd
+    (hmono_L₂ : ∀ {a₁ a₂ a₃ a₄ b₁ b₂},
+      E₁.L_le a₁ a₂ → E₁.L_le a₂ a₃ → E₁.L_le a₃ a₄ → L₂ a₂ a₃ b₁ b₂ → L₂ a₁ a₄ b₁ b₂)
+    -- Monotonicity condition (ii): R₂ antimonotone in 1st arg, monotone in 2nd
+    (hmono_R₂ : ∀ {a₁ a₂ a₃ a₄ b₁ b₂},
+      E₁.R_le a₁ a₂ → E₁.R_le a₂ a₃ → E₁.R_le a₃ a₄ → R₂ a₂ a₃ b₁ b₂ → R₂ a₁ a₄ b₁ b₂)
+    -- Monotonicity condition (iii): l₂ monotone in both parameters
+    (hmono_l₂ : ∀ {a₁ a₂ a'₁ a'₂ b},
+      E₁.L_le a₁ a₂ → E₁.galoisRel a₂ a'₁ → E₁.R_le a'₁ a'₂ →
+      inField (L₂ a₁ (E₁.R a'₂)) b → R₂ (E₁.L a₁) a'₂ (l₂ a'₁ a₁ b) (l₂ a'₂ a₂ b))
+    -- Monotonicity condition (iv): r₂ monotone in both parameters
+    (hmono_r₂ : ∀ {a₁ a₂ a'₁ a'₂ b'},
+      E₁.L_le a₁ a₂ → E₁.galoisRel a₂ a'₁ → E₁.R_le a'₁ a'₂ →
+      inField (R₂ (E₁.L a₁) a'₂) b' → L₂ a₁ (E₁.R a'₂) (r₂ a₁ a'₁ b') (r₂ a₂ a'₂ b'))
+    -- Transitivity of each fiber L₂ a₁ a₂ and R₂ a'₁ a'₂
+    (hL₂_trans : ∀ {a₁ a₂ b₁ b₂ b₃},
+      L₂ a₁ a₂ b₁ b₂ → L₂ a₁ a₂ b₂ b₃ → L₂ a₁ a₂ b₁ b₃)
+    (hR₂_trans : ∀ {a₁ a₂ b₁ b₂ b₃},
+      R₂ a₁ a₂ b₁ b₂ → R₂ a₁ a₂ b₂ b₃ → R₂ a₁ a₂ b₁ b₃) :
+    PartialGaloisEquiv (A₀ → B₀) (A → B) := by
+  have hL_step : ∀ p q, Rel.darrSimple E₁.L_le L₂ p q →
+      Rel.darrSimple E₁.R_le R₂ (fun a => l₂ a (E₁.R a) (p (E₁.R a)))
+        (fun a => l₂ a (E₁.R a) (q (E₁.R a))) := by
+    intro p q hpq a₁ a₂ ha
+    have ha11 : E₁.R_le a₁ a₁ := hR₁_refl a₁ (Or.inl ⟨a₂, ha⟩)
+    have ha22 : E₁.R_le a₂ a₂ := hR₁_refl a₂ (Or.inr ⟨a₁, ha⟩)
+    have hx12 : E₁.L_le (E₁.R a₁) (E₁.R a₂) := E₁.R_mono a₁ a₂ ha
+    have hx11 : E₁.L_le (E₁.R a₁) (E₁.R a₁) := hL₁_refl _ (Or.inl ⟨_, hx12⟩)
+    have hx22 : E₁.L_le (E₁.R a₂) (E₁.R a₂) := hL₁_refl _ (Or.inr ⟨_, hx12⟩)
+    have hgal11 : E₁.galoisRel (E₁.R a₁) a₁ := ⟨⟨a₁, ha11⟩, hx11⟩
+    have hgal12 : E₁.galoisRel (E₁.R a₁) a₂ := ⟨⟨a₂, ha22⟩, hx12⟩
+    have hgal22 : E₁.galoisRel (E₁.R a₂) a₂ := ⟨⟨a₂, ha22⟩, hx22⟩
+    have hpq_val : L₂ (E₁.R a₁) (E₁.R a₂) (p (E₁.R a₁)) (q (E₁.R a₂)) := hpq _ _ hx12
+    have hs1 : R₂ (E₁.L (E₁.R a₁)) a₂ (l₂ a₁ (E₁.R a₁) (p (E₁.R a₁)))
+        (l₂ a₂ (E₁.R a₁) (p (E₁.R a₁))) :=
+      hmono_l₂ hx11 hgal11 ha (Or.inl ⟨_, hpq_val⟩)
+    have hs2 : R₂ (E₁.L (E₁.R a₁)) a₂ (l₂ a₂ (E₁.R a₁) (p (E₁.R a₁)))
+        (l₂ a₂ (E₁.R a₁) (q (E₁.R a₂))) := by
+      have hm := (hE₂ (E₁.R a₁) a₂ hgal12).L_mono (p (E₁.R a₁)) (q (E₁.R a₂))
+      rw [hE₂_L_le, hE₂_R_le, hE₂_L] at hm
+      exact hm hpq_val
+    have hs3 : R₂ (E₁.L (E₁.R a₁)) a₂ (l₂ a₂ (E₁.R a₁) (q (E₁.R a₂)))
+        (l₂ a₂ (E₁.R a₂) (q (E₁.R a₂))) :=
+      hmono_l₂ hx12 hgal22 ha22 (Or.inr ⟨_, hpq_val⟩)
+    have hcomb := hR₂_trans (hR₂_trans hs1 hs2) hs3
+    exact hmono_R₂ (E₁.symm.unit ha11) (E₁.counit ha) ha22 hcomb
+  have hR_step : ∀ p q, Rel.darrSimple E₁.R_le R₂ p q →
+      Rel.darrSimple E₁.L_le L₂ (fun x => r₂ x (E₁.L x) (p (E₁.L x)))
+        (fun x => r₂ x (E₁.L x) (q (E₁.L x))) := by
+    intro p q hpq x₁ x₂ hx
+    have hx11 : E₁.L_le x₁ x₁ := hL₁_refl x₁ (Or.inl ⟨x₂, hx⟩)
+    have hx22 : E₁.L_le x₂ x₂ := hL₁_refl x₂ (Or.inr ⟨x₁, hx⟩)
+    have ha12 : E₁.R_le (E₁.L x₁) (E₁.L x₂) := E₁.L_mono x₁ x₂ hx
+    have ha22 : E₁.R_le (E₁.L x₂) (E₁.L x₂) := hR₁_refl _ (Or.inr ⟨_, ha12⟩)
+    have hgal11 : E₁.galoisRel x₁ (E₁.L x₁) := E₁.unit_galoisRel hx11
+    have hgal12 : E₁.galoisRel x₁ (E₁.L x₂) := E₁.unit_galoisRel hx
+    have hgal22 : E₁.galoisRel x₂ (E₁.L x₂) := E₁.unit_galoisRel hx22
+    have hpq_val : R₂ (E₁.L x₁) (E₁.L x₂) (p (E₁.L x₁)) (q (E₁.L x₂)) := hpq _ _ ha12
+    have hs1 : L₂ x₁ (E₁.R (E₁.L x₂)) (r₂ x₁ (E₁.L x₁) (p (E₁.L x₁)))
+        (r₂ x₁ (E₁.L x₂) (p (E₁.L x₁))) :=
+      hmono_r₂ hx11 hgal11 ha12 (Or.inl ⟨_, hpq_val⟩)
+    have hs2 : L₂ x₁ (E₁.R (E₁.L x₂)) (r₂ x₁ (E₁.L x₂) (p (E₁.L x₁)))
+        (r₂ x₁ (E₁.L x₂) (q (E₁.L x₂))) := by
+      have hm := (hE₂ x₁ (E₁.L x₂) hgal12).R_mono (p (E₁.L x₁)) (q (E₁.L x₂))
+      rw [hE₂_L_le, hE₂_R_le, hE₂_R] at hm
+      exact hm hpq_val
+    have hs3 : L₂ x₁ (E₁.R (E₁.L x₂)) (r₂ x₁ (E₁.L x₂) (q (E₁.L x₂)))
+        (r₂ x₂ (E₁.L x₂) (q (E₁.L x₂))) :=
+      hmono_r₂ hx hgal22 ha22 (Or.inr ⟨_, hpq_val⟩)
+    have hcomb := hL₂_trans (hL₂_trans hs1 hs2) hs3
+    exact hmono_L₂ hx11 (E₁.unit hx) (E₁.symm.counit hx22) hcomb
+  refine
+    { L_le := Rel.darrMonotone E₁.L_le L₂
+      R_le := Rel.darrMonotone E₁.R_le R₂
+      L f a := l₂ a (E₁.R a) (f (E₁.R a))
+      R g x := r₂ x (E₁.L x) (g (E₁.L x))
+      L_mono := fun f₁ f₂ ⟨hfg, hf, hg⟩ => ⟨hL_step f₁ f₂ hfg, hL_step f₁ f₁ hf, hL_step f₂ f₂ hg⟩
+      R_mono := fun g₁ g₂ ⟨hfg, hf, hg⟩ => ⟨hR_step g₁ g₂ hfg, hR_step g₁ g₁ hf, hR_step g₂ g₂ hg⟩
+      galois_prop := ?_
+      galois_prop_inv := ?_ }
+  · intro f g ⟨_, _, hf_mono, _⟩ ⟨_, _, _, hg_mono⟩
+    constructor
+    · rintro ⟨harr, _, _⟩
+      refine ⟨?_, hf_mono, hR_step g g hg_mono⟩
+      intro x₁ x₂ hx
+      have hx11 : E₁.L_le x₁ x₁ := hL₁_refl x₁ (Or.inl ⟨x₂, hx⟩)
+      have hx22 : E₁.L_le x₂ x₂ := hL₁_refl x₂ (Or.inr ⟨x₁, hx⟩)
+      have ha12 : E₁.R_le (E₁.L x₁) (E₁.L x₂) := E₁.L_mono x₁ x₂ hx
+      have ha11 : E₁.R_le (E₁.L x₁) (E₁.L x₁) := hR₁_refl _ (Or.inl ⟨_, ha12⟩)
+      have ha22 : E₁.R_le (E₁.L x₂) (E₁.L x₂) := hR₁_refl _ (Or.inr ⟨_, ha12⟩)
+      have hRL1_le : E₁.L_le (E₁.R (E₁.L x₁)) x₁ := E₁.symm.counit hx11
+      have h1_le_RL1 : E₁.L_le x₁ (E₁.R (E₁.L x₁)) := E₁.unit hx11
+      have hRL1_refl : E₁.L_le (E₁.R (E₁.L x₁)) (E₁.R (E₁.L x₁)) := hL₁_refl _ (Or.inl ⟨x₁, hRL1_le⟩)
+      have hRL1_x2 : E₁.L_le (E₁.R (E₁.L x₁)) x₂ := hL₁_trans hRL1_le hx
+      have h1_RL2 : E₁.L_le x₁ (E₁.R (E₁.L x₂)) := E₁.unit hx
+      have hRL2_x2 : E₁.L_le (E₁.R (E₁.L x₂)) x₂ := E₁.symm.counit hx22
+      have hgal_rl1_a1 : E₁.galoisRel (E₁.R (E₁.L x₁)) (E₁.L x₁) := ⟨⟨_, ha11⟩, hRL1_refl⟩
+      have hgal11 : E₁.galoisRel x₁ (E₁.L x₁) := E₁.unit_galoisRel hx11
+      have hgal12 : E₁.galoisRel x₁ (E₁.L x₂) := E₁.unit_galoisRel hx
+      have hgal22 : E₁.galoisRel x₂ (E₁.L x₂) := E₁.unit_galoisRel hx22
+      -- Step 1: f x₁ ≤L₂ f (R (L x₁))
+      have hs1 : L₂ x₁ x₂ (f x₁) (f (E₁.R (E₁.L x₁))) :=
+        hmono_L₂ hx11 h1_le_RL1 hRL1_x2 (hf_mono _ _ h1_le_RL1)
+      -- Step 2: f (R (L x₁)) ≤L₂ r₂ (R (L x₁)) (L x₁) (g (L x₁)) via hE₂ at (R (L x₁), L x₁)
+      have hrg11 : R₂ (E₁.L (E₁.R (E₁.L x₁))) (E₁.L x₁)
+          (l₂ (E₁.L x₁) (E₁.R (E₁.L x₁)) (f (E₁.R (E₁.L x₁)))) (g (E₁.L x₁)) :=
+        hmono_R₂ (E₁.counit ha11) ha11 ha11 (harr _ _ ha11)
+      have hdom_f : inDom (hE₂ (E₁.R (E₁.L x₁)) (E₁.L x₁) hgal_rl1_a1).L_le (f (E₁.R (E₁.L x₁))) := by
+        rw [hE₂_L_le]; exact ⟨_, hf_mono _ _ hRL1_refl⟩
+      have hcod_g : inCodom (hE₂ (E₁.R (E₁.L x₁)) (E₁.L x₁) hgal_rl1_a1).R_le (g (E₁.L x₁)) := by
+        rw [hE₂_R_le]; exact ⟨_, hrg11⟩
+      have hgal2_res : L₂ (E₁.R (E₁.L x₁)) (E₁.R (E₁.L x₁))
+          (f (E₁.R (E₁.L x₁))) (r₂ (E₁.R (E₁.L x₁)) (E₁.L x₁) (g (E₁.L x₁))) := by
+        have hp := (hE₂ (E₁.R (E₁.L x₁)) (E₁.L x₁) hgal_rl1_a1).galois_prop _ _ hdom_f hcod_g
+        rw [hE₂_L_le, hE₂_R_le, hE₂_L, hE₂_R] at hp
+        exact hp.mp hrg11
+      have hs2 : L₂ x₁ x₂ (f (E₁.R (E₁.L x₁))) (r₂ (E₁.R (E₁.L x₁)) (E₁.L x₁) (g (E₁.L x₁))) :=
+        hmono_L₂ h1_le_RL1 hRL1_refl hRL1_x2 hgal2_res
+      -- Step 3: r₂ (R (L x₁)) (L x₁) (g (L x₁)) ≤L₂ r₂ x₂ (L x₂) (g (L x₂))
+      have hg12 : R₂ (E₁.L x₁) (E₁.L x₂) (g (E₁.L x₁)) (g (E₁.L x₂)) := hg_mono _ _ ha12
+      have hrg_field : R₂ (E₁.L (E₁.R (E₁.L x₁))) (E₁.L x₂) (g (E₁.L x₁)) (g (E₁.L x₂)) :=
+        hmono_R₂ (E₁.counit ha11) ha12 ha22 hg12
+      have hs3a : L₂ x₁ x₂ (r₂ (E₁.R (E₁.L x₁)) (E₁.L x₁) (g (E₁.L x₁)))
+          (r₂ x₁ (E₁.L x₂) (g (E₁.L x₁))) :=
+        hmono_L₂ h1_le_RL1 (hL₁_trans hRL1_le h1_RL2) hRL2_x2
+          (hmono_r₂ hRL1_le hgal11 ha12 (Or.inl ⟨_, hrg_field⟩))
+      have hs3b : L₂ x₁ x₂ (r₂ x₁ (E₁.L x₂) (g (E₁.L x₁))) (r₂ x₁ (E₁.L x₂) (g (E₁.L x₂))) := by
+        have hm := (hE₂ x₁ (E₁.L x₂) hgal12).R_mono (g (E₁.L x₁)) (g (E₁.L x₂))
+        rw [hE₂_L_le, hE₂_R_le, hE₂_R] at hm
+        exact hmono_L₂ hx11 h1_RL2 hRL2_x2 (hm hg12)
+      have hs3c : L₂ x₁ x₂ (r₂ x₁ (E₁.L x₂) (g (E₁.L x₂))) (r₂ x₂ (E₁.L x₂) (g (E₁.L x₂))) :=
+        hmono_L₂ hx11 h1_RL2 hRL2_x2 (hmono_r₂ hx hgal22 ha22 (Or.inr ⟨_, hg12⟩))
+      exact hL₂_trans (hL₂_trans (hL₂_trans (hL₂_trans hs1 hs2) hs3a) hs3b) hs3c
+    · rintro ⟨harr, _, _⟩
+      refine ⟨?_, hL_step f f hf_mono, hg_mono⟩
+      intro a₁ a₂ ha
+      have ha11 : E₁.R_le a₁ a₁ := hR₁_refl a₁ (Or.inl ⟨a₂, ha⟩)
+      have ha22 : E₁.R_le a₂ a₂ := hR₁_refl a₂ (Or.inr ⟨a₁, ha⟩)
+      have hx12 : E₁.L_le (E₁.R a₁) (E₁.R a₂) := E₁.R_mono a₁ a₂ ha
+      have hx11 : E₁.L_le (E₁.R a₁) (E₁.R a₁) := hL₁_refl _ (Or.inl ⟨_, hx12⟩)
+      have hLR1_a1 : E₁.R_le (E₁.L (E₁.R a₁)) a₁ := E₁.counit ha11
+      have ha1_LR1 : E₁.R_le a₁ (E₁.L (E₁.R a₁)) := E₁.symm.unit ha11
+      have hLR1_a2 : E₁.R_le (E₁.L (E₁.R a₁)) a₂ := E₁.counit ha
+      have hgal11 : E₁.galoisRel (E₁.R a₁) a₁ := ⟨⟨a₁, ha11⟩, hx11⟩
+      -- f (R a₁) ≤L₂ r₂ (R a₁) (L (R a₁)) (g (L (R a₁)))
+      have hmidL : L₂ (E₁.R a₁) (E₁.R a₁) (f (E₁.R a₁))
+          (r₂ (E₁.R a₁) (E₁.L (E₁.R a₁)) (g (E₁.L (E₁.R a₁)))) := harr _ _ hx11
+      have hg_step : R₂ (E₁.L (E₁.R a₁)) a₁ (g (E₁.L (E₁.R a₁))) (g a₁) := hg_mono _ _ hLR1_a1
+      have hgal_ra1_lr1 : E₁.galoisRel (E₁.R a₁) (E₁.L (E₁.R a₁)) := E₁.unit_galoisRel hx11
+      have hr_shift1 : L₂ (E₁.R a₁) (E₁.R a₁)
+          (r₂ (E₁.R a₁) (E₁.L (E₁.R a₁)) (g (E₁.L (E₁.R a₁))))
+          (r₂ (E₁.R a₁) a₁ (g (E₁.L (E₁.R a₁)))) :=
+        hmono_r₂ hx11 hgal_ra1_lr1 hLR1_a1 (Or.inl ⟨_, hg_step⟩)
+      have hr_shift2 : L₂ (E₁.R a₁) (E₁.R a₁)
+          (r₂ (E₁.R a₁) a₁ (g (E₁.L (E₁.R a₁)))) (r₂ (E₁.R a₁) a₁ (g a₁)) := by
+        have hm := (hE₂ (E₁.R a₁) a₁ hgal11).R_mono (g (E₁.L (E₁.R a₁))) (g a₁)
+        rw [hE₂_L_le, hE₂_R_le, hE₂_R] at hm
+        exact hm hg_step
+      have hL_combined : L₂ (E₁.R a₁) (E₁.R a₁) (f (E₁.R a₁)) (r₂ (E₁.R a₁) a₁ (g a₁)) :=
+        hL₂_trans (hL₂_trans hmidL hr_shift1) hr_shift2
+      have hdom_f : inDom (hE₂ (E₁.R a₁) a₁ hgal11).L_le (f (E₁.R a₁)) := by
+        rw [hE₂_L_le]; exact ⟨_, hL_combined⟩
+      have hcod_g : inCodom (hE₂ (E₁.R a₁) a₁ hgal11).R_le (g a₁) := by
+        rw [hE₂_R_le]; exact ⟨_, hg_step⟩
+      have hR_gal : R₂ (E₁.L (E₁.R a₁)) a₁ (l₂ a₁ (E₁.R a₁) (f (E₁.R a₁))) (g a₁) := by
+        have hp := (hE₂ (E₁.R a₁) a₁ hgal11).galois_prop _ _ hdom_f hcod_g
+        rw [hE₂_L_le, hE₂_R_le, hE₂_L, hE₂_R] at hp
+        exact hp.mpr hL_combined
+      have hs1 : R₂ a₁ a₂ (l₂ a₁ (E₁.R a₁) (f (E₁.R a₁))) (g a₁) :=
+        hmono_R₂ ha1_LR1 hLR1_a1 ha hR_gal
+      have hs2 : R₂ a₁ a₂ (g a₁) (g a₂) := hg_mono a₁ a₂ ha
+      exact hR₂_trans hs1 hs2
+  · -- galois_prop_inv: symmetric to galois_prop!
+    intro g f ⟨_, _, hg_mono, _⟩ ⟨_, _, _, hf_mono⟩
+    constructor
+    · rintro ⟨harr, _, _⟩
+      refine ⟨?_, hg_mono, hL_step f f hf_mono⟩
+      intro a₁ a₂ ha
+      have ha11 : E₁.R_le a₁ a₁ := hR₁_refl a₁ (Or.inl ⟨a₂, ha⟩)
+      have ha22 : E₁.R_le a₂ a₂ := hR₁_refl a₂ (Or.inr ⟨a₁, ha⟩)
+      have hx12 : E₁.L_le (E₁.R a₁) (E₁.R a₂) := E₁.R_mono a₁ a₂ ha
+      have hx11 : E₁.L_le (E₁.R a₁) (E₁.R a₁) := hL₁_refl _ (Or.inl ⟨_, hx12⟩)
+      have hx22 : E₁.L_le (E₁.R a₂) (E₁.R a₂) := hL₁_refl _ (Or.inr ⟨_, hx12⟩)
+      have hLR2_a2 : E₁.R_le (E₁.L (E₁.R a₂)) a₂ := E₁.counit ha22
+      have ha2_LR2 : E₁.R_le a₂ (E₁.L (E₁.R a₂)) := E₁.symm.unit ha22
+      have hgal22 : E₁.galoisRel (E₁.R a₂) a₂ := ⟨⟨a₂, ha22⟩, hx22⟩
+      have hgal_ra2_lr2 : E₁.galoisRel (E₁.R a₂) (E₁.L (E₁.R a₂)) := E₁.unit_galoisRel hx22
+      -- g a₁ ≤R₂ g (L (R a₂))
+      have hs1 : R₂ a₁ a₂ (g a₁) (g (E₁.L (E₁.R a₂))) :=
+        hmono_R₂ ha11 (hR₁_trans ha ha2_LR2) hLR2_a2 (hg_mono _ _ (hR₁_trans ha ha2_LR2))
+      -- r₂ (R a₂) (L (R a₂)) (g (L (R a₂))) ≤L₂ f (R a₂)
+      have hmidL : L₂ (E₁.R a₂) (E₁.R a₂)
+          (r₂ (E₁.R a₂) (E₁.L (E₁.R a₂)) (g (E₁.L (E₁.R a₂)))) (f (E₁.R a₂)) := harr _ _ hx22
+      have hlr2_refl : E₁.R_le (E₁.L (E₁.R a₂)) (E₁.L (E₁.R a₂)) :=
+        hR₁_refl _ (Or.inr ⟨a₂, ha2_LR2⟩)
+      have hg_self : R₂ (E₁.L (E₁.R a₂)) a₂ (g (E₁.L (E₁.R a₂))) (g (E₁.L (E₁.R a₂))) :=
+        hmono_R₂ hlr2_refl hlr2_refl hLR2_a2 (hg_mono _ _ hlr2_refl)
+      -- Shift g (L (R a₂)) along r₂ from a₂ to L (R a₂) via galois_prop_inv at (R a₂, a₂)
+      have hdom_g : inDom (hE₂ (E₁.R a₂) a₂ hgal22).R_le (g (E₁.L (E₁.R a₂))) := by
+        rw [hE₂_R_le]; exact ⟨_, hg_self⟩
+      have hcod_f : inCodom (hE₂ (E₁.R a₂) a₂ hgal22).L_le (f (E₁.R a₂)) := by
+        rw [hE₂_L_le]; exact ⟨_, hf_mono _ _ hx22⟩
+      -- Need r₂ (R a₂) a₂ (g (L (R a₂))) ≤L₂ f (R a₂): use hmono_r₂ on a₂ ≤ L (R a₂)
+      have hg_a2_lr2 : R₂ (E₁.L (E₁.R a₂)) (E₁.L (E₁.R a₂)) (g (E₁.L (E₁.R a₂))) (g (E₁.L (E₁.R a₂))) :=
+        hg_mono _ _ (hR₁_refl _ (Or.inr ⟨a₂, ha2_LR2⟩))
+      have hr_back : L₂ (E₁.R a₂) (E₁.R (E₁.L (E₁.R a₂)))
+          (r₂ (E₁.R a₂) a₂ (g (E₁.L (E₁.R a₂))))
+          (r₂ (E₁.R a₂) (E₁.L (E₁.R a₂)) (g (E₁.L (E₁.R a₂)))) :=
+        hmono_r₂ hx22 hgal22 ha2_LR2 (Or.inl ⟨_, hg_a2_lr2⟩)
+      have hr_back' : L₂ (E₁.R a₂) (E₁.R a₂)
+          (r₂ (E₁.R a₂) a₂ (g (E₁.L (E₁.R a₂))))
+          (r₂ (E₁.R a₂) (E₁.L (E₁.R a₂)) (g (E₁.L (E₁.R a₂)))) :=
+        hmono_L₂ hx22 (E₁.unit hx22) (E₁.symm.counit hx22) hr_back
+      have hL_tot : L₂ (E₁.R a₂) (E₁.R a₂) (r₂ (E₁.R a₂) a₂ (g (E₁.L (E₁.R a₂)))) (f (E₁.R a₂)) :=
+        hL₂_trans hr_back' hmidL
+      have hR_gal : R₂ (E₁.L (E₁.R a₂)) a₂ (g (E₁.L (E₁.R a₂))) (l₂ a₂ (E₁.R a₂) (f (E₁.R a₂))) := by
+        have hp := (hE₂ (E₁.R a₂) a₂ hgal22).galois_prop_inv _ _ hdom_g hcod_f
+        rw [hE₂_L_le, hE₂_R_le, hE₂_L, hE₂_R] at hp
+        exact hp.mp hL_tot
+      have hs2 : R₂ a₁ a₂ (g (E₁.L (E₁.R a₂))) (l₂ a₂ (E₁.R a₂) (f (E₁.R a₂))) :=
+        hmono_R₂ (hR₁_trans ha ha2_LR2) hLR2_a2 ha22 hR_gal
+      exact hR₂_trans hs1 hs2
+    · rintro ⟨harr, _, _⟩
+      refine ⟨?_, hR_step g g hg_mono, hf_mono⟩
+      intro x₁ x₂ hx
+      have hx11 : E₁.L_le x₁ x₁ := hL₁_refl x₁ (Or.inl ⟨x₂, hx⟩)
+      have hx22 : E₁.L_le x₂ x₂ := hL₁_refl x₂ (Or.inr ⟨x₁, hx⟩)
+      have ha12 : E₁.R_le (E₁.L x₁) (E₁.L x₂) := E₁.L_mono x₁ x₂ hx
+      have ha11 : E₁.R_le (E₁.L x₁) (E₁.L x₁) := hR₁_refl _ (Or.inl ⟨_, ha12⟩)
+      have ha22 : E₁.R_le (E₁.L x₂) (E₁.L x₂) := hR₁_refl _ (Or.inr ⟨_, ha12⟩)
+      have hgal11 : E₁.galoisRel x₁ (E₁.L x₁) := E₁.unit_galoisRel hx11
+      have hgal12 : E₁.galoisRel x₁ (E₁.L x₂) := E₁.unit_galoisRel hx
+      have hgal22 : E₁.galoisRel x₂ (E₁.L x₂) := E₁.unit_galoisRel hx22
+      have h1_RL1 : E₁.L_le x₁ (E₁.R (E₁.L x₁)) := E₁.unit hx11
+      have hRL1_x1 : E₁.L_le (E₁.R (E₁.L x₁)) x₁ := E₁.symm.counit hx11
+      have hRL2_x2 : E₁.L_le (E₁.R (E₁.L x₂)) x₂ := E₁.symm.counit hx22
+      have hx2_RL2 : E₁.L_le x₂ (E₁.R (E₁.L x₂)) := E₁.unit hx22
+      have hRL1_x2 : E₁.L_le (E₁.R (E₁.L x₁)) x₂ := hL₁_trans hRL1_x1 hx
+      -- g (L x₁) ≤R₂ l₂ (L x₂) (R (L x₂)) (f (R (L x₂)))
+      have hgf : R₂ (E₁.L x₁) (E₁.L x₂) (g (E₁.L x₁))
+          (l₂ (E₁.L x₂) (E₁.R (E₁.L x₂)) (f (E₁.R (E₁.L x₂)))) := harr _ _ ha12
+      -- Shift l₂ from (L x₂, R (L x₂)) to (L x₂, x₁): use hgal at (x₂, L x₂) instead!
+      have hgf22 : R₂ (E₁.L x₂) (E₁.L x₂) (g (E₁.L x₂))
+          (l₂ (E₁.L x₂) (E₁.R (E₁.L x₂)) (f (E₁.R (E₁.L x₂)))) := harr _ _ ha22
+      -- Use hmono_l₂ on x₂ ≤ R (L x₂) L₁/ L x₂ ≤ L x₂? Wait: need l₂ (L x₂) (R (L x₂)) ≤ l₂ (L x₂) x₂!
+      -- Since R (L x₂) ≤L₁ x₂ and x₂ L₁/ L x₂:
+      have hf_self : L₂ (E₁.R (E₁.L x₂)) (E₁.R (E₁.L x₂)) (f (E₁.R (E₁.L x₂))) (f (E₁.R (E₁.L x₂))) :=
+        hf_mono _ _ (hL₁_refl _ (Or.inl ⟨x₂, hRL2_x2⟩))
+      have hl_shift : R₂ (E₁.L (E₁.R (E₁.L x₂))) (E₁.L x₂)
+          (l₂ (E₁.L x₂) (E₁.R (E₁.L x₂)) (f (E₁.R (E₁.L x₂))))
+          (l₂ (E₁.L x₂) x₂ (f (E₁.R (E₁.L x₂)))) :=
+        hmono_l₂ hRL2_x2 hgal22 ha22 (Or.inl ⟨_, hf_self⟩)
+      have hl_shift' : R₂ (E₁.L x₂) (E₁.L x₂)
+          (l₂ (E₁.L x₂) (E₁.R (E₁.L x₂)) (f (E₁.R (E₁.L x₂))))
+          (l₂ (E₁.L x₂) x₂ (f (E₁.R (E₁.L x₂)))) :=
+        hmono_R₂ (E₁.symm.unit ha22) (E₁.counit ha22) ha22 hl_shift
+      have hgf_shifted : R₂ (E₁.L x₂) (E₁.L x₂) (g (E₁.L x₂))
+          (l₂ (E₁.L x₂) x₂ (f (E₁.R (E₁.L x₂)))) :=
+        hR₂_trans hgf22 hl_shift'
+      -- Also lift g (L x₁) ≤R₂ g (L x₂) then apply galois_prop_inv at (x₂, L x₂)
+      have hdom_g2 : inDom (hE₂ x₂ (E₁.L x₂) hgal22).R_le (g (E₁.L x₂)) := by
+        rw [hE₂_R_le]; exact ⟨_, hgf_shifted⟩
+      have hcod_f2 : inCodom (hE₂ x₂ (E₁.L x₂) hgal22).L_le (f (E₁.R (E₁.L x₂))) := by
+        rw [hE₂_L_le]; exact ⟨_, hf_mono _ _ hx2_RL2⟩
+      have hL_gal2 : L₂ x₂ (E₁.R (E₁.L x₂)) (r₂ x₂ (E₁.L x₂) (g (E₁.L x₂))) (f (E₁.R (E₁.L x₂))) := by
+        have hp := (hE₂ x₂ (E₁.L x₂) hgal22).galois_prop_inv _ _ hdom_g2 hcod_f2
+        rw [hE₂_L_le, hE₂_R_le, hE₂_L, hE₂_R] at hp
+        exact hp.mpr hgf_shifted
+      -- Chain: r₂ x₁ (L x₁) (g (L x₁)) ≤ r₂ x₂ (L x₂) (g (L x₂)) ≤ f (R (L x₂)) ≤ f x₂
+      have hs1 : L₂ x₁ x₂ (r₂ x₁ (E₁.L x₁) (g (E₁.L x₁))) (r₂ x₂ (E₁.L x₂) (g (E₁.L x₂))) :=
+        hR_step g g hg_mono x₁ x₂ hx
+      have hs2 : L₂ x₁ x₂ (r₂ x₂ (E₁.L x₂) (g (E₁.L x₂))) (f (E₁.R (E₁.L x₂))) :=
+        hmono_L₂ hx hx2_RL2 hRL2_x2 hL_gal2
+      have hs3 : L₂ x₁ x₂ (f (E₁.R (E₁.L x₂))) (f x₂) :=
+        hmono_L₂ (hL₁_trans hx hx2_RL2) hRL2_x2 hx22 (hf_mono _ _ hRL2_x2)
+      exact hL₂_trans (hL₂_trans hs1 hs2) hs3
+
+/-- Kappelmann §4.2 Theorem 3: Product closure of `PartialGaloisConnection`. -/
+def _root_.Metatheory.PartialGaloisConnection.prod {A₀ A B₀ B : Type}
+    (G₁ : PartialGaloisConnection A₀ A) (G₂ : PartialGaloisConnection B₀ B) :
+    PartialGaloisConnection (A₀ × B₀) (A × B) where
+  L_le := Rel.prod G₁.L_le G₂.L_le
+  R_le := Rel.prod G₁.R_le G₂.R_le
+  L p := (G₁.L p.1, G₂.L p.2)
+  R q := (G₁.R q.1, G₂.R q.2)
+  L_mono p₁ p₂ h := ⟨G₁.L_mono p₁.1 p₂.1 h.1, G₂.L_mono p₁.2 p₂.2 h.2⟩
+  R_mono q₁ q₂ h := ⟨G₁.R_mono q₁.1 q₂.1 h.1, G₂.R_mono q₁.2 q₂.2 h.2⟩
+  galois_prop p q hp hq := by
+    obtain ⟨p', hp1, hp2⟩ := hp
+    obtain ⟨q', hq1, hq2⟩ := hq
+    exact and_congr
+      (G₁.galois_prop p.1 q.1 ⟨p'.1, hp1⟩ ⟨q'.1, hq1⟩)
+      (G₂.galois_prop p.2 q.2 ⟨p'.2, hp2⟩ ⟨q'.2, hq2⟩)
+
+/-- Kappelmann §4.2 Theorem 4: the Galois relator of `G₁.prod G₂` coincides
+identically with `Rel.prod G₁.galoisRel G₂.galoisRel`! -/
+theorem _root_.Metatheory.PartialGaloisConnection.galoisRel_prod_iff {A₀ A B₀ B : Type}
+    (G₁ : PartialGaloisConnection A₀ A) (G₂ : PartialGaloisConnection B₀ B)
+    (p : A₀ × B₀) (q : A × B) :
+    (G₁.prod G₂).galoisRel p q ↔ Rel.prod G₁.galoisRel G₂.galoisRel p q := by
+  constructor
+  · rintro ⟨⟨⟨q₁, q₂⟩, hq1, hq2⟩, hl1, hl2⟩
+    exact ⟨⟨⟨q₁, hq1⟩, hl1⟩, ⟨⟨q₂, hq2⟩, hl2⟩⟩
+  · rintro ⟨⟨⟨q₁, hq1⟩, hl1⟩, ⟨⟨q₂, hq2⟩, hl2⟩⟩
+    exact ⟨⟨(q₁, q₂), hq1, hq2⟩, hl1, hl2⟩
+
+/-- Kappelmann §4.2 Theorem 3: Product closure of `PartialGaloisEquiv`. -/
+def _root_.Metatheory.PartialGaloisEquiv.prod {A₀ A B₀ B : Type}
+    (E₁ : PartialGaloisEquiv A₀ A) (E₂ : PartialGaloisEquiv B₀ B) :
+    PartialGaloisEquiv (A₀ × B₀) (A × B) :=
+  let fwd := E₁.toPartialGaloisConnection.prod E₂.toPartialGaloisConnection
+  let bwd := E₁.symm.toPartialGaloisConnection.prod E₂.symm.toPartialGaloisConnection
+  { fwd with galois_prop_inv := bwd.galois_prop }
+
+end KappelmannClosure
+
+/-! ## Trocq (Cohen-Crance-Mahboubi 2024): Choice-Free Asymmetric `(2a, 2b)` Arrow Transport -/
+
+/-- Trocq map class `M2a R`: a constructive transport map `m : A → B` producing
+`R`-related outputs (`G2a m R := ∀ a b, m a = b → R a b`). -/
+structure HasG2a {A : Type u} {B : Type v} (R : A → B → Prop) where
+  map : A → B
+  map_rel : ∀ a b, map a = b → R a b
+
+/-- Trocq map class `M2b R`: a constructive transport map `m : A → B` uniquely
+determined on all `R`-related pairs (`G2b m R := ∀ a b, R a b → m a = b`). -/
+structure HasG2b {A : Type u} {B : Type v} (R : A → B → Prop) where
+  map : A → B
+  rel_map : ∀ a b, R a b → map a = b
+
+/-- Trocq map class `M3 R`: combined `G2a` and `G2b` on the same map `m : A → B`. -/
+structure HasG3 {A : Type u} {B : Type v} (R : A → B → Prop) where
+  map : A → B
+  map_rel : ∀ a b, map a = b → R a b
+  rel_map : ∀ a b, R a b → map a = b
+
+def HasG3.toG2a {A : Type u} {B : Type v} {R : A → B → Prop} (h : HasG3 R) : HasG2a R :=
+  ⟨h.map, h.map_rel⟩
+
+def HasG3.toG2b {A : Type u} {B : Type v} {R : A → B → Prop} (h : HasG3 R) : HasG2b R :=
+  ⟨h.map, h.rel_map⟩
+
+/-- Trocq `D→(2a, 0) = ((0, 2b), (2a, 0))` (Figure 2, Cohen-Crance-Mahboubi 2024):
+choice-free, axiom-free asymmetric arrow lifting! Needs `2b` contravariantly on
+the domain (`Rel.conv R_A`) and `2a` covariantly on the codomain (`R_B`). -/
+def HasG2a.arr {A₀ : Type u₁} {A : Type v₁} {B₀ : Type u₂} {B : Type v₂}
+    {R_A : A₀ → A → Prop} {R_B : B₀ → B → Prop}
+    (hA : HasG2b (Rel.conv R_A)) (hB : HasG2a R_B) :
+    HasG2a (Rel.arr R_A R_B) where
+  map f a := hB.map (f (hA.map a))
+  map_rel f g hfg a₀ a ha := by
+    have ha_eq : hA.map a = a₀ := hA.rel_map a a₀ ha
+    subst hfg
+    dsimp only
+    rw [ha_eq]
+    exact hB.map_rel (f a₀) (hB.map (f a₀)) rfl
+
+/-- Pointwise axiom-free core of Trocq `D→(2b, 0) = ((0, 2a), (2b, 0))`:
+needs `2a` contravariantly on the domain (`Rel.conv R_A`) and `2b` covariantly
+on the codomain (`R_B`). -/
+theorem HasG2b.arr_pointwise {A₀ : Type u₁} {A : Type v₁} {B₀ : Type u₂} {B : Type v₂}
+    {R_A : A₀ → A → Prop} {R_B : B₀ → B → Prop}
+    (hA : HasG2a (Rel.conv R_A)) (hB : HasG2b R_B)
+    {f : A₀ → B₀} {g : A → B} (hfg : Rel.arr R_A R_B f g) (a : A) :
+    hB.map (f (hA.map a)) = g a :=
+  hB.rel_map (f (hA.map a)) (g a) (hfg (hA.map a) a (hA.map_rel a (hA.map a) rfl))
+
+/-- Trocq `D→(2b, 0) = ((0, 2a), (2b, 0))` (Figure 2, Cohen-Crance-Mahboubi 2024):
+choice-free asymmetric arrow lifting using only `funext` (zero `Classical.choice`). -/
+def HasG2b.arr {A₀ : Type u₁} {A : Type v₁} {B₀ : Type u₂} {B : Type v₂}
+    {R_A : A₀ → A → Prop} {R_B : B₀ → B → Prop}
+    (hA : HasG2a (Rel.conv R_A)) (hB : HasG2b R_B) :
+    HasG2b (Rel.arr R_A R_B) where
+  map f a := hB.map (f (hA.map a))
+  rel_map _ _ hfg := funext (HasG2b.arr_pointwise hA hB hfg)
+
+/-- Trocq `D→(3, 0) = ((0, 3), (3, 0))` (choice-free, zero `Classical.choice`). -/
+def HasG3.arr {A₀ : Type u₁} {A : Type v₁} {B₀ : Type u₂} {B : Type v₂}
+    {R_A : A₀ → A → Prop} {R_B : B₀ → B → Prop}
+    (hA : HasG3 (Rel.conv R_A)) (hB : HasG3 R_B) :
+    HasG3 (Rel.arr R_A R_B) where
+  map f a := hB.map (f (hA.map a))
+  map_rel := (HasG2a.arr hA.toG2b hB.toG2a).map_rel
+  rel_map := (HasG2b.arr hA.toG2a hB.toG2b).rel_map
+
+/-- Symmetric converse arrow lifting `D→(0, 2a) = ((2b, 0), (0, 2a))` (axiom-free). -/
+def HasG2a.arr_conv {A₀ : Type u₁} {A : Type v₁} {B₀ : Type u₂} {B : Type v₂}
+    {R_A : A₀ → A → Prop} {R_B : B₀ → B → Prop}
+    (hA : HasG2b R_A) (hB : HasG2a (Rel.conv R_B)) :
+    HasG2a (Rel.conv (Rel.arr R_A R_B)) where
+  map g a₀ := hB.map (g (hA.map a₀))
+  map_rel g f hgf a₀ a ha := by
+    have ha_eq : hA.map a₀ = a := hA.rel_map a₀ a ha
+    subst hgf
+    dsimp only
+    rw [ha_eq]
+    exact hB.map_rel (g a) (hB.map (g a)) rfl
+
+/-- Symmetric converse arrow lifting `D→(0, 2b) = ((2a, 0), (0, 2b))` (zero `Classical.choice`). -/
+def HasG2b.arr_conv {A₀ : Type u₁} {A : Type v₁} {B₀ : Type u₂} {B : Type v₂}
+    {R_A : A₀ → A → Prop} {R_B : B₀ → B → Prop}
+    (hA : HasG2a R_A) (hB : HasG2b (Rel.conv R_B)) :
+    HasG2b (Rel.conv (Rel.arr R_A R_B)) where
+  map g a₀ := hB.map (g (hA.map a₀))
+  rel_map g f hfg := funext fun a₀ =>
+    hB.rel_map (g (hA.map a₀)) (f a₀) (hfg a₀ (hA.map a₀) (hA.map_rel a₀ (hA.map a₀) rfl))
+
+/-- Trocq dependent Π-type lifting `DΠ(2b, 0) = ((0, 2a), (2b, 0))` (Figure 2):
+choice-free lifting over `Rel.darr` where `hA : HasG2a (Rel.conv R_A)` supplies
+the proof witness indexing the dependent codomain relation `R_B`. -/
+def HasG2b.darr {A₀ : Type u₁} {A : Type v₁} {B₀ : A₀ → Type u₂} {B : A → Type v₂}
+    {R_A : A₀ → A → Prop} {R_B : ∀ a₀ a, R_A a₀ a → B₀ a₀ → B a → Prop}
+    (hA : HasG2a (Rel.conv R_A))
+    (hB : ∀ a, HasG2b (R_B (hA.map a) a (hA.map_rel a (hA.map a) rfl))) :
+    HasG2b (Rel.darr R_A R_B) where
+  map f a := (hB a).map (f (hA.map a))
+  rel_map f g hfg := funext fun a =>
+    (hB a).rel_map (f (hA.map a)) (g a) (hfg (hA.map a) a (hA.map_rel a (hA.map a) rfl))
+
+/-- Transport a function `f : A₀ → B₀` via `HasG2a.arr` and obtain an axiom-free
+`Correspondence.Preserves` proof for `(f, m)`! -/
+theorem HasG2a.toCorrespondencePreserves {A₀ A B₀ B : Type}
+    {R_A : A₀ → A → Prop} {R_B : B₀ → B → Prop}
+    (hA : HasG2b (Rel.conv R_A)) (hB : HasG2a R_B) (f : A₀ → B₀) :
+    (⟨R_A, R_B⟩ : Correspondence A₀ B₀ A B).Preserves f ((HasG2a.arr hA hB).map f) :=
+  (HasG2a.arr hA hB).map_rel f _ rfl
+
+/-- Trocq `HasG2a`/`HasG2b` combinators for `Eq`, `Prod`, `Option`, `Except`, `List`. -/
+def HasG2a.eq {X : Type u} : HasG2a (Eq (α := X)) := ⟨id, fun _ _ h => h⟩
+def HasG2b.eq {X : Type u} : HasG2b (Eq (α := X)) := ⟨id, fun _ _ h => h⟩
+def HasG3.eq {X : Type u} : HasG3 (Eq (α := X)) := ⟨id, fun _ _ h => h, fun _ _ h => h⟩
+
+def HasG2a.prod {A₀ : Type u₁} {A : Type v₁} {B₀ : Type u₂} {B : Type v₂}
+    {R : A₀ → A → Prop} {S : B₀ → B → Prop} (h₁ : HasG2a R) (h₂ : HasG2a S) :
+    HasG2a (Rel.prod R S) where
+  map p := (h₁.map p.1, h₂.map p.2)
+  map_rel p q h := by subst h; exact ⟨h₁.map_rel p.1 _ rfl, h₂.map_rel p.2 _ rfl⟩
+
+def HasG2b.prod {A₀ : Type u₁} {A : Type v₁} {B₀ : Type u₂} {B : Type v₂}
+    {R : A₀ → A → Prop} {S : B₀ → B → Prop} (h₁ : HasG2b R) (h₂ : HasG2b S) :
+    HasG2b (Rel.prod R S) where
+  map p := (h₁.map p.1, h₂.map p.2)
+  rel_map p q h := Prod.ext (h₁.rel_map p.1 q.1 h.1) (h₂.rel_map p.2 q.2 h.2)
+
+def HasG2a.option {A₀ : Type u} {A : Type v} {R : A₀ → A → Prop} (h : HasG2a R) :
+    HasG2a (Rel.option R) where
+  map := Option.map h.map
+  map_rel a b hab := by
+    subst hab
+    cases a with
+    | none => exact .none
+    | some x => exact .some (h.map_rel x _ rfl)
+
+def HasG2b.option {A₀ : Type u} {A : Type v} {R : A₀ → A → Prop} (h : HasG2b R) :
+    HasG2b (Rel.option R) where
+  map := Option.map h.map
+  rel_map a b hab := by
+    cases hab with
+    | none => rfl
+    | some hx => exact congrArg Option.some (h.rel_map _ _ hx)
+
+def HasG2a.except {ε₀ : Type u₁} {ε : Type v₁} {α₀ : Type u₂} {α : Type v₂}
+    {E : ε₀ → ε → Prop} {R : α₀ → α → Prop} (hE : HasG2a E) (hR : HasG2a R) :
+    HasG2a (Rel.except E R) where
+  map
+    | .error e => .error (hE.map e)
+    | .ok a => .ok (hR.map a)
+  map_rel x y h := by
+    subst h
+    cases x with
+    | error e => exact .error (hE.map_rel e _ rfl)
+    | ok a => exact .ok (hR.map_rel a _ rfl)
+
+def HasG2b.except {ε₀ : Type u₁} {ε : Type v₁} {α₀ : Type u₂} {α : Type v₂}
+    {E : ε₀ → ε → Prop} {R : α₀ → α → Prop} (hE : HasG2b E) (hR : HasG2b R) :
+    HasG2b (Rel.except E R) where
+  map
+    | .error e => .error (hE.map e)
+    | .ok a => .ok (hR.map a)
+  rel_map x y h := by
+    cases h with
+    | error he => exact congrArg Except.error (hE.rel_map _ _ he)
+    | ok ha => exact congrArg Except.ok (hR.rel_map _ _ ha)
+
+def HasG2a.list {A₀ A : Type} {R : A₀ → A → Prop} (h : HasG2a R) :
+    HasG2a (Rel.list R) where
+  map := List.map h.map
+  map_rel xs ys hxy := by
+    subst hxy
+    induction xs with
+    | nil => exact .nil
+    | cons a rest ih => exact .cons (h.map_rel a _ rfl) ih
+
+def HasG2b.list {A₀ A : Type} {R : A₀ → A → Prop} (h : HasG2b R) :
+    HasG2b (Rel.list R) where
+  map := List.map h.map
+  rel_map xs ys hxy := by
+    induction hxy with
+    | nil => rfl
+    | cons ha _ ih => simp [List.map, h.rel_map _ _ ha, ih]
+
+/-- Bridge: any `PartialGaloisConnection` whose left relation is globally reflexive
+gives `HasG2a G.galoisRel` with map `G.L` (axiom-free). -/
+def HasG2a.ofPartialGalois {X₀ : Type u} {X : Type v} (G : PartialGaloisConnection X₀ X)
+    (hrefl : ∀ x₀, G.L_le x₀ x₀) : HasG2a G.galoisRel where
+  map := G.L
+  map_rel x₀ x h := by subst h; exact G.unit_galoisRel (hrefl x₀)
+
+/-- Bridge: any `PartialGaloisConnection` whose right relation is globally reflexive
+gives `HasG2a (Rel.conv G.galoisRel)` with map `G.R` (axiom-free). -/
+def HasG2a.ofPartialGaloisConv {X₀ : Type u} {X : Type v} (G : PartialGaloisConnection X₀ X)
+    (hrefl : ∀ x, G.R_le x x) : HasG2a (Rel.conv G.galoisRel) where
+  map := G.R
+  map_rel x x₀ h := by subst h; exact ⟨⟨x, hrefl x⟩, G.R_mono x x (hrefl x)⟩
+
+/-- Bridge: any `PartialRetraction` yields `HasG2a (Rel.conv g.rel)` via `g.encode`
+and `HasG2b g.rel` via `(g.decode ·).getD default` (both axiom-free). -/
+def HasG2a.ofPartialRetractionConv {X₀ X : Type} (g : PartialRetraction X₀ X) :
+    HasG2a (Rel.conv g.rel) where
+  map := g.encode
+  map_rel x x₀ h := by subst h; exact g.rel_encode x
+
+def HasG2b.ofPartialRetraction {X₀ X : Type} [Inhabited X]
+    (g : PartialRetraction X₀ X) : HasG2b g.rel where
+  map x₀ := (g.decode x₀).getD default
+  rel_map x₀ x h := by
+    change (g.decode x₀).getD default = x
+    rw [h]; rfl
+
 end Diffo
 
 #print axioms Diffo.Rel.array_iff_size_get
@@ -846,6 +1552,7 @@ end Diffo
 #print axioms Diffo.Rel.inducedPER_dom_iff
 #print axioms Diffo.Rel.prod_dom_iff
 #print axioms Diffo.Rel.prod_junk_iff
+#print axioms Diffo.Rel.darr_nondep
 #print axioms Diffo.arr_id
 #print axioms Diffo.arr_const
 #print axioms Diffo.arr_ap
@@ -878,3 +1585,22 @@ end Diffo
 #print axioms Diffo.valRel_uncurry3_refined_exhaustive
 #print axioms Diffo.valRel_uncurry_junk_arg
 #print axioms Diffo.valRel_preserves_of_claims
+#print axioms Metatheory.PartialGaloisConnection.arr
+#print axioms Metatheory.PartialGaloisConnection.galoisRel_arr_iff
+#print axioms Metatheory.PartialGaloisEquiv.arr
+#print axioms Metatheory.PartialGaloisEquiv.darr
+#print axioms Metatheory.PartialGaloisConnection.prod
+#print axioms Metatheory.PartialGaloisConnection.galoisRel_prod_iff
+#print axioms Metatheory.PartialGaloisEquiv.prod
+#print axioms Diffo.HasG2a.arr
+#print axioms Diffo.HasG2b.arr_pointwise
+#print axioms Diffo.HasG2b.arr
+#print axioms Diffo.HasG3.arr
+#print axioms Diffo.HasG2a.arr_conv
+#print axioms Diffo.HasG2b.arr_conv
+#print axioms Diffo.HasG2b.darr
+#print axioms Diffo.HasG2a.toCorrespondencePreserves
+#print axioms Diffo.HasG2a.ofPartialGalois
+#print axioms Diffo.HasG2a.ofPartialGaloisConv
+#print axioms Diffo.HasG2a.ofPartialRetractionConv
+#print axioms Diffo.HasG2b.ofPartialRetraction
