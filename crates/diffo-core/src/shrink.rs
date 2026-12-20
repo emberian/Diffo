@@ -130,28 +130,47 @@ pub struct Shrinker {
     aborted: bool,
 }
 
+#[derive(Clone)]
+enum Segment {
+    Field(String),
+    Index(usize),
+}
+
 struct Slot {
-    /// Path of record field names to the visited atom, or empty for a bare value.
-    path: Vec<String>,
+    path: Vec<Segment>,
+}
+
+fn is_optional(path: &[Segment], optional: &BTreeSet<String>) -> bool {
+    matches!(path.last(), Some(Segment::Field(name)) if optional.contains(name))
 }
 
 fn collect_value_slots(
     value: &Value,
-    path: Vec<String>,
+    path: Vec<Segment>,
     optional: &BTreeSet<String>,
+    descend_sequences: bool,
     slots: &mut Vec<Slot>,
 ) {
-    if let Value::Record(sub_fields) = value {
-        if path.last().is_some_and(|name| optional.contains(name)) {
+    match value {
+        Value::Record(fields) => {
+            if is_optional(&path, optional) {
+                slots.push(Slot { path: path.clone() });
+            }
+            for (name, field) in fields.iter() {
+                let mut child = path.clone();
+                child.push(Segment::Field(name.into()));
+                collect_value_slots(field, child, optional, descend_sequences, slots);
+            }
+        }
+        Value::List(items) | Value::Tuple(items) if descend_sequences => {
             slots.push(Slot { path: path.clone() });
+            for (i, item) in items.iter().enumerate() {
+                let mut child = path.clone();
+                child.push(Segment::Index(i));
+                collect_value_slots(item, child, optional, true, slots);
+            }
         }
-        for (sub_name, sub_val) in sub_fields.iter() {
-            let mut sub_path = path.clone();
-            sub_path.push(sub_name.to_string());
-            collect_value_slots(sub_val, sub_path, optional, slots);
-        }
-    } else {
-        slots.push(Slot { path });
+        _ => slots.push(Slot { path }),
     }
 }
 
@@ -247,7 +266,13 @@ impl Shrinker {
                     else {
                         return Err(format!("the record has no field {name:?}"));
                     };
-                    collect_value_slots(sub_val, vec![name.to_string()], &optional, &mut slots);
+                    collect_value_slots(
+                        sub_val,
+                        vec![Segment::Field(name.into())],
+                        &optional,
+                        false,
+                        &mut slots,
+                    );
                 }
                 slots
             }
@@ -261,7 +286,11 @@ impl Shrinker {
                 vec![Slot { path: Vec::new() }]
             }
         };
-        Ok(Shrinker {
+        Ok(Self::from_slots(initial, slots, optional))
+    }
+
+    fn from_slots(initial: Value, slots: Vec<Slot>, optional: BTreeSet<String>) -> Self {
+        Self {
             best: initial,
             slots,
             optional,
@@ -271,7 +300,7 @@ impl Shrinker {
             candidate: None,
             finished: false,
             aborted: false,
-        })
+        }
     }
 
     /// The next candidate to put to the predicate, or `None` when the value
@@ -462,12 +491,20 @@ impl Shrinker {
     }
 }
 
-fn rebuild_at(current: &Value, path: &[String], atom: &Value) -> Value {
+fn rebuild_at(current: &Value, path: &[Segment], atom: &Value) -> Value {
     let Some((head, tail)) = path.split_first() else {
         return atom.clone();
     };
-    let Value::Record(fields) = current else {
-        unreachable!("a non-empty slot path implies a record");
+    if let Segment::Index(i) = head {
+        let mut rebuilt = current.clone();
+        let (Value::Tuple(items) | Value::List(items)) = &mut rebuilt else {
+            unreachable!("index into sequence");
+        };
+        items[*i] = rebuild_at(&items[*i], tail, atom);
+        return rebuilt;
+    }
+    let (Value::Record(fields), Segment::Field(head)) = (current, head) else {
+        unreachable!("field of record");
     };
     let rebuilt = fields
         .iter()
@@ -489,11 +526,13 @@ fn rebuild_at(current: &Value, path: &[String], atom: &Value) -> Value {
 fn atom_of<'a>(best: &'a Value, slot: &'a Slot) -> Option<&'a Value> {
     let mut cur = best;
     for segment in &slot.path {
-        let Value::Record(fields) = cur else {
-            return None;
+        cur = match (cur, segment) {
+            (Value::Record(fields), Segment::Field(name)) => {
+                fields.iter().find(|(key, _)| key == name)?.1
+            }
+            (Value::List(items) | Value::Tuple(items), Segment::Index(i)) => items.get(*i)?,
+            _ => return None,
         };
-        let (_, next) = fields.iter().find(|(key, _)| key == segment)?;
-        cur = next;
     }
     Some(cur)
 }
@@ -542,7 +581,7 @@ impl Shape {
 /// A slot's first move: `none` when the field is optional, then the atom's
 /// own moves. `None` when the atom has nothing smaller.
 fn entry_stage(atom: &Value, optional: &BTreeSet<String>, slot: &Slot) -> Option<Stage> {
-    let shape_optional = slot.path.last().is_some_and(|name| optional.contains(name));
+    let shape_optional = is_optional(&slot.path, optional);
     if shape_optional && !matches!(atom, Value::None) {
         return Some(Stage::OptionalNone);
     }
@@ -746,5 +785,115 @@ fn reject_stage(atom: &Value, index: usize, stage: Stage) -> At {
             ),
             _ => next_slot(),
         },
+    }
+}
+
+/// Run a structural pass with the same candidate order and optional fields
+/// as the stateless campaign. A predicate error interrupts the entire walk.
+pub(crate) fn shrink_value<E>(
+    value: &Value,
+    optional: &BTreeSet<String>,
+    keep: impl FnMut(&Value) -> Result<bool, E>,
+) -> Result<Value, E> {
+    let fields: Vec<_> = match value {
+        Value::Record(fields) => fields.iter().map(|(k, _)| k).collect(),
+        _ => vec![],
+    };
+    let optional: Vec<_> = fields
+        .iter()
+        .copied()
+        .filter(|k| optional.contains(*k))
+        .collect();
+    let shrinker = Shrinker::new(value.clone(), &fields, &optional).expect("record's own fields");
+    walk(shrinker, keep)
+}
+
+fn shrink_part<E>(value: &Value, keep: impl FnMut(&Value) -> Result<bool, E>) -> Result<Value, E> {
+    // Operations are often tuples. Preserve the stateless sequence-as-atom
+    // order elsewhere, but also try simplifying each surviving element here.
+    let mut slots = Vec::new();
+    let optional = BTreeSet::new();
+    collect_value_slots(value, vec![], &optional, true, &mut slots);
+    walk(Shrinker::from_slots(value.clone(), slots, optional), keep)
+}
+
+fn walk<E>(
+    mut shrinker: Shrinker,
+    mut keep: impl FnMut(&Value) -> Result<bool, E>,
+) -> Result<Value, E> {
+    while let Some(candidate) = shrinker.next_candidate() {
+        if keep(candidate)? {
+            shrinker.accept();
+        } else {
+            shrinker.reject();
+        }
+    }
+    Ok(shrinker.best().clone())
+}
+
+/// Minimize a localized trace. Every change, including suffix truncation,
+/// must be replayed from init. Return the new first discrepancy on success,
+/// None on a different signature, or Err to interrupt on infrastructure failure.
+pub fn shrink_trace<E>(
+    trace: crate::message::Trace<'_>,
+    mut first: usize,
+    mut replay: impl FnMut(&Value) -> Result<Option<usize>, E>,
+) -> Result<Value, E> {
+    use crate::message::Trace;
+    let mut init = trace.init.clone();
+    let mut steps = trace.steps.to_vec();
+    let mut try_trace = |init: &Value, steps: &[Value], first: &mut usize| -> Result<bool, E> {
+        if let Some(i) = replay(&Trace { init, steps }.value())? {
+            assert!(i < steps.len(), "replay returned a nonexistent transition");
+            *first = i;
+            return Ok(true);
+        }
+        Ok(false)
+    };
+    assert!(first < steps.len(), "first divergence outside the trace");
+    'passes: loop {
+        // Truncate again if deleting or simplifying moved the discrepancy.
+        while first + 1 < steps.len() {
+            let end = first + 1;
+            if !try_trace(&init, &steps[..end], &mut first)? {
+                break;
+            }
+            steps.truncate(end);
+        }
+
+        // ddmin the prefix, preserving the triggering operation. Start
+        // with the whole prefix and refine rejected chunks down to singletons.
+        let mut width = first;
+        while width > 0 {
+            for start in (0..first).step_by(width) {
+                let mut shorter = steps.clone();
+                shorter.drain(start..(start + width).min(first));
+                if try_trace(&init, &shorter, &mut first)? {
+                    steps = shorter;
+                    continue 'passes;
+                }
+            }
+            width = if width == 1 { 0 } else { width.div_ceil(2) };
+        }
+
+        // A later edit may unlock an earlier field or another deletion.
+        let simpler = shrink_part(&init, |v| try_trace(v, &steps, &mut first))?;
+        let mut changed = simpler != init;
+        init = simpler;
+        for i in 0..steps.len() {
+            let atom = steps[i].clone();
+            steps[i] = shrink_part(&atom, |v| {
+                steps[i] = v.clone();
+                try_trace(&init, &steps, &mut first)
+            })?;
+            changed |= steps[i] != atom;
+        }
+        if !changed {
+            return Ok(Trace {
+                init: &init,
+                steps: &steps,
+            }
+            .value());
+        }
     }
 }

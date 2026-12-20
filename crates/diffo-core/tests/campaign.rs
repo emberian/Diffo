@@ -81,6 +81,7 @@ fn classification(
         Verdict::Agree | Verdict::BothReject => None,
     };
     Classification {
+        trace: Default::default(),
         cell,
         original_kind,
         lean_kind,
@@ -612,6 +613,7 @@ fn a_finding_document_is_written_exclusively_under_its_class_name() {
     let dir = std::env::temp_dir().join(format!("diffo-finding-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let finding = diffo_core::finding::Finding {
+        trace: Default::default(),
         theorem: "T.u_proven".into(),
         cell: "accepted_excluded".into(),
         q_row: "excluded".into(),

@@ -1,6 +1,7 @@
 import Diffo.Message
 import Diffo.Reply
 import Diffo.Codecs
+import Diffo.TraceAdapter
 import Diffo.MutateGen
 import Diffo.AutoClassify
 import Diffo.Relators

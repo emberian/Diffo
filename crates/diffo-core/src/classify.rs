@@ -1,7 +1,7 @@
 //! The four-case acceptance table: whether an input was accepted, whether the
 //! Lean side covered it, and what each disagreement means for the theorem.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{Policy, is_identifier};
 use crate::message::{Answer, QAnswer, Verdict as QVerdict};
@@ -364,16 +364,47 @@ fn walk_differences<'a>(
     out.push(finding);
 }
 
+/// Evidence for a trace discrepancy, in the vocabulary of RefinedReason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefinedReason {
+    NoTheorem,
+    FalseOfOriginal,
+    AnotherCopy,
+    UnrepresentedInput,
+    LeavesOut,
+    TooWeak,
+}
+
+/// Flattened in rows and finding documents. Stateless reports omit all fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraceReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_divergence_step: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_first_divergence_step: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_steps: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimized_steps: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refined_reason: Option<RefinedReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_q: Option<QVerdict>,
+}
+
 /// One input's place in the acceptance table, and what it bears on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Classification {
+    #[serde(flatten)]
+    pub trace: TraceReport,
     pub cell: Cell,
     pub original_kind: OutcomeKind,
     pub lean_kind: OutcomeKind,
     pub q_row: QRow,
     pub verdict: Verdict,
     pub comparison_rule: Option<ComparisonRule>,
-    /// `verdict|original_kind|lean_kind|q_row[|mismatch]` for findings only.
+    /// `verdict|original_kind|lean_kind|q_row[|mismatch][|refined_reason]` for findings only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finding_class: Option<String>,
 }
@@ -468,6 +499,7 @@ pub fn classify(
     };
 
     Ok(Classification {
+        trace: TraceReport::default(),
         cell,
         original_kind: okind,
         lean_kind: lkind,
@@ -476,4 +508,44 @@ pub fn classify(
         comparison_rule,
         finding_class,
     })
+}
+
+impl Classification {
+    pub(crate) fn record_trace(
+        &mut self,
+        index: usize,
+        count: usize,
+        check: Option<crate::message::TraceCheck>,
+    ) {
+        self.trace.initial_steps = Some(count);
+        self.trace.model_q = check.map(|c| {
+            if c.model {
+                QVerdict::Holds
+            } else {
+                QVerdict::Fails
+            }
+        });
+        let Some(class) = &mut self.finding_class else {
+            return;
+        };
+        self.trace.first_divergence_step = Some(index);
+        self.trace.initial_first_divergence_step = Some(index);
+        use RefinedReason::*;
+        let reason = match (&self.lean_kind, check) {
+            (OutcomeKind::Rejected(Rejection::Type), _) => UnrepresentedInput,
+            (OutcomeKind::Rejected(Rejection::Precondition), _) => LeavesOut,
+            // Setup failed on the driver. No concrete output exists to
+            // which the six reasons could apply.
+            _ if self.verdict == Verdict::CoveredSetupRejection => return,
+            (_, None) => NoTheorem,
+            (_, Some(c)) if !c.original => FalseOfOriginal,
+            (_, Some(c)) if !c.model => AnotherCopy,
+            _ => TooWeak,
+        };
+        self.trace.refined_reason = Some(reason);
+        // The reason is part of the signature, the index is deliberately
+        // not. Deleting an earlier operation may move the same discrepancy.
+        class.push('|');
+        class.push_str(serde_json::to_value(reason).unwrap().as_str().unwrap());
+    }
 }

@@ -20,6 +20,17 @@ pub enum Request<'a> {
         theorem: &'a str,
         value: &'a Value,
     },
+    RunTrace {
+        theorem: &'a str,
+        value: &'a Value,
+    },
+    /// Check each original observation through the first mismatch, in one
+    /// replay from init. Never depend on a previous request's hidden state.
+    CheckTraceQ {
+        theorem: &'a str,
+        value: &'a Value,
+        outputs: &'a [Answer],
+    },
     /// Asks whether the theorem's conclusion holds of the original's answer.
     /// `output` is that whole answer, so that an error can be a result.
     CheckQ {
@@ -27,6 +38,71 @@ pub enum Request<'a> {
         value: &'a Value,
         output: &'a Answer,
     },
+}
+
+/// Traces use existing tagged values, so generators, restrictions, replay
+/// and quarantine need no second value language.
+#[derive(Clone, Copy, Debug)]
+pub struct Trace<'a> {
+    pub init: &'a Value,
+    pub steps: &'a [Value],
+}
+
+impl<'a> Trace<'a> {
+    pub fn parse(value: &'a Value) -> Option<Self> {
+        let Value::Record(fields) = value else {
+            return None;
+        };
+        let mut entries = fields.iter();
+        let (init, steps) = match (entries.next()?, entries.next()?) {
+            (("init", init), ("steps", Value::List(steps)))
+            | (("steps", Value::List(steps)), ("init", init)) => (init, steps),
+            _ => return None,
+        };
+        (entries.next().is_none() && !steps.is_empty()).then_some(Self { init, steps })
+    }
+
+    pub fn value(self) -> Value {
+        Value::record(vec![
+            ("init".into(), self.init.clone()),
+            ("steps".into(), Value::List(self.steps.to_vec())),
+        ])
+        .expect("distinct trace keys")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TraceAnswer {
+    pub steps: Vec<Answer>,
+}
+
+impl TraceAnswer {
+    /// A rejection terminates the run. A short successful run could hide
+    /// precisely the step we were asked to compare.
+    pub fn complete(&self, count: usize) -> bool {
+        let Some((last, prior)) = self.steps.split_last() else {
+            return false;
+        };
+        self.steps.len() <= count
+            && (self.steps.len() == count || matches!(last, Answer::Rejected(_)))
+            && !prior.iter().any(|a| matches!(a, Answer::Rejected(_)))
+    }
+}
+
+/// A decision about the same claim applied to both outputs in the same
+/// pre-state. A null entry explicitly means there is no attached claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TraceCheck {
+    pub original: bool,
+    pub model: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TraceChecks {
+    pub checks: Vec<Option<TraceCheck>>,
 }
 
 /// A side's answer to `run`.

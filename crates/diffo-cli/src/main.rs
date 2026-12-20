@@ -713,6 +713,8 @@ fn write_findings(target: &Target, unit: &str, generator: &str, summary: &campai
         }
         let parsed = (|| -> Result<Finding, String> {
             Ok(Finding {
+                trace: serde_json::from_value(witness.clone())
+                    .map_err(|error| format!("invalid trace report: {error}"))?,
                 theorem: summary.theorem.clone(),
                 cell: string_at(witness, "cell")?,
                 q_row: string_at(witness, "q_row")?,
@@ -1228,7 +1230,8 @@ fn check_driver_examples(args: FixtureCheckArgs) -> i32 {
     match diffo_core::checks::check_driver_examples(
         &fixtures,
         original_checkout(&manifest, &args.target).as_deref(),
-        &mut Worker::new(&manifest.original.run, &args.target),
+        &mut Worker::new(&manifest.original.run, &args.target)
+            .with_trace_theorems(manifest.trace_theorems()),
         timeout,
     ) {
         Ok(outcome) => {

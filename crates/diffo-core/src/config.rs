@@ -65,18 +65,23 @@ impl Target {
 
     /// The original-side driver. Like every worker, it runs in the target directory.
     pub fn original(&self) -> Worker {
-        Worker::new(&self.manifest.original.run, &self.dir).with_startup_timeout(STARTUP_TIMEOUT)
+        Worker::new(&self.manifest.original.run, &self.dir)
+            .with_trace_theorems(self.manifest.trace_theorems())
+            .with_startup_timeout(STARTUP_TIMEOUT)
     }
 
     /// The Lean adapter.
     pub fn lean(&self) -> Worker {
-        Worker::new(&self.manifest.lean.run, &self.dir).with_startup_timeout(STARTUP_TIMEOUT)
+        Worker::new(&self.manifest.lean.run, &self.dir)
+            .with_trace_theorems(self.manifest.trace_theorems())
+            .with_startup_timeout(STARTUP_TIMEOUT)
     }
 
     /// The optional instrumented Lean adapter for edge-guided fuzzing.
     pub fn lean_coverage(&self) -> Option<Worker> {
         Some(
             Worker::new(self.manifest.lean.coverage_run.as_ref()?, &self.dir)
+                .with_trace_theorems(self.manifest.trace_theorems())
                 .with_startup_timeout(STARTUP_TIMEOUT),
         )
     }
@@ -118,15 +123,16 @@ pub struct Side {
     pub other: BTreeMap<String, toml::Value>,
 }
 
-fn deserialize_lean_side<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Side, D::Error> {
+fn deserialize_lean_side<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Side, D::Error> {
     // Only Lean reserves this key; on the original side it is still opaque metadata.
     let mut side = Side::deserialize(deserializer)?;
     if let Some(command) = side.other.remove("coverage_run") {
-        side.coverage_run = Some(
-            command
-                .try_into()
-                .map_err(|error| serde::de::Error::custom(format!("[lean] coverage_run: {error}")))?,
-        );
+        side.coverage_run =
+            Some(command.try_into().map_err(|error| {
+                serde::de::Error::custom(format!("[lean] coverage_run: {error}"))
+            })?);
     }
     Ok(side)
 }
@@ -139,6 +145,9 @@ pub struct Unit {
     pub name: String,
     /// The full Lean name that the driver and the adapter are asked about.
     pub theorem: String,
+    /// Send a whole initial state and operation sequence to each side.
+    #[serde(default)]
+    pub trace: bool,
 }
 
 impl Manifest {
@@ -192,6 +201,13 @@ impl Manifest {
             }
         }
         Ok(manifest)
+    }
+
+    pub fn trace_theorems(&self) -> impl Iterator<Item = &str> {
+        self.units
+            .iter()
+            .filter(|u| u.trace)
+            .map(|u| u.theorem.as_str())
     }
 
     pub fn unit(&self, name: &str) -> Option<&Unit> {

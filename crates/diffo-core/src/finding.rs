@@ -202,6 +202,8 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for OrderedMap<T> {
 /// what the runner observed.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Finding {
+    #[serde(flatten)]
+    pub trace: crate::classify::TraceReport,
     /// The full theorem name the finding excludes or violates.
     pub theorem: String,
     pub cell: String,
@@ -283,6 +285,10 @@ impl Finding {
         push(&mut lines, "cell", &self.cell);
         push(&mut lines, "q_row", &self.q_row);
         push(&mut lines, "kind", &self.kind);
+        let trace = serde_json::to_value(self.trace).expect("trace report serializes");
+        for (key, value) in trace.as_object().expect("trace report is an object") {
+            push(&mut lines, key, value);
+        }
         push(&mut lines, "input", &self.input);
         push(&mut lines, "original", &self.original);
         push(&mut lines, "lean", &self.lean);

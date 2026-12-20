@@ -1,0 +1,333 @@
+{
+  "test_root": "src",
+  "fixtures": [
+    {
+      "unit": "account",
+      "theorem": "AccountTrace.step_spec",
+      "value": {
+        "record": {
+          "init": {
+            "record": {
+              "balance": {
+                "int": "0"
+              },
+              "token": {
+                "bool": true
+              }
+            }
+          },
+          "steps": {
+            "list": [
+              {
+                "record": {
+                  "kind": {
+                    "str": "credit"
+                  },
+                  "program": {
+                    "int": "2"
+                  },
+                  "amount": {
+                    "int": "1"
+                  }
+                }
+              },
+              {
+                "record": {
+                  "kind": {
+                    "str": "read"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "0"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "source": "invoke_context.rs:1463",
+      "quote": "#[test_case(MockInstruction::ModifyNotOwned, Err(InstructionError::ExternalAccountDataModified); \"ModifyNotOwned\")]",
+      "path": [
+        0
+      ],
+      "expect": "ExternalAccountDataModified"
+    },
+    {
+      "unit": "account",
+      "theorem": "AccountTrace.step_spec",
+      "value": {
+        "record": {
+          "init": {
+            "record": {
+              "balance": {
+                "int": "0"
+              },
+              "token": {
+                "bool": true
+              }
+            }
+          },
+          "steps": {
+            "list": [
+              {
+                "record": {
+                  "kind": {
+                    "str": "readonly"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "1"
+                  }
+                }
+              },
+              {
+                "record": {
+                  "kind": {
+                    "str": "read"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "0"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "source": "invoke_context.rs:1464",
+      "quote": "#[test_case(MockInstruction::ModifyReadonly, Err(InstructionError::ReadonlyDataModified); \"ModifyReadonly\")]",
+      "path": [
+        0
+      ],
+      "expect": "ReadonlyDataModified"
+    }
+  ],
+  "probes": [
+    {
+      "unit": "account",
+      "theorem": "AccountTrace.step_spec",
+      "value": {
+        "record": {
+          "init": {
+            "record": {
+              "balance": {
+                "int": "0"
+              },
+              "token": {
+                "bool": true
+              }
+            }
+          },
+          "steps": {
+            "list": [
+              {
+                "record": {
+                  "kind": {
+                    "str": "credit"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "1"
+                  }
+                }
+              },
+              {
+                "record": {
+                  "kind": {
+                    "str": "credit"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "18446744073709551615"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "unit": "account",
+      "theorem": "AccountTrace.step_spec",
+      "value": {
+        "record": {
+          "init": {
+            "record": {
+              "balance": {
+                "int": "30"
+              },
+              "token": {
+                "bool": true
+              }
+            }
+          },
+          "steps": {
+            "list": [
+              {
+                "record": {
+                  "kind": {
+                    "str": "credit"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "12"
+                  }
+                }
+              },
+              {
+                "record": {
+                  "kind": {
+                    "str": "read"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "0"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "unit": "account",
+      "theorem": "AccountTrace.step_spec",
+      "value": {
+        "record": {
+          "init": {
+            "record": {
+              "balance": {
+                "int": "7"
+              },
+              "token": {
+                "bool": true
+              }
+            }
+          },
+          "steps": {
+            "list": [
+              {
+                "record": {
+                  "kind": {
+                    "str": "stage"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "55"
+                  }
+                }
+              },
+              {
+                "record": {
+                  "kind": {
+                    "str": "read"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "0"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "unit": "account",
+      "theorem": "AccountTrace.step_spec",
+      "value": {
+        "record": {
+          "init": {
+            "record": {
+              "balance": {
+                "int": "0"
+              },
+              "token": {
+                "bool": false
+              }
+            }
+          },
+          "steps": {
+            "list": [
+              {
+                "record": {
+                  "kind": {
+                    "str": "assign"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "0"
+                  }
+                }
+              },
+              {
+                "record": {
+                  "kind": {
+                    "str": "credit"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "5"
+                  }
+                }
+              },
+              {
+                "record": {
+                  "kind": {
+                    "str": "credit"
+                  },
+                  "program": {
+                    "int": "2"
+                  },
+                  "amount": {
+                    "int": "6"
+                  }
+                }
+              },
+              {
+                "record": {
+                  "kind": {
+                    "str": "read"
+                  },
+                  "program": {
+                    "int": "1"
+                  },
+                  "amount": {
+                    "int": "0"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

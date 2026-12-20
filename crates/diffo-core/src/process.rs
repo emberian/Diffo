@@ -9,6 +9,7 @@
 //!
 //! Unix only, like the pilot it replaces.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -122,6 +123,7 @@ struct StartupCheck {
 
 /// A worker's command line, and its process while one is running.
 pub struct Worker {
+    trace_theorems: BTreeSet<String>,
     argv: Vec<OsString>,
     cwd: PathBuf,
     env: Vec<(OsString, OsString)>,
@@ -149,6 +151,7 @@ impl Worker {
         let argv: Vec<OsString> = argv.into_iter().map(Into::into).collect();
         assert!(!argv.is_empty(), "a worker needs a program to run");
         Worker {
+            trace_theorems: BTreeSet::new(),
             argv,
             cwd: cwd.into(),
             env: Vec::new(),
@@ -157,6 +160,16 @@ impl Worker {
             startup_cost: None,
             running: None,
         }
+    }
+
+    /// Select the request protocol by theorem, even on a mixed worker.
+    pub fn with_trace_theorems<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
+        self.trace_theorems = names.into_iter().map(str::to_owned).collect();
+        self
+    }
+
+    pub(crate) fn trace_theorems(&self) -> &BTreeSet<String> {
+        &self.trace_theorems
     }
 
     /// Sets an environment variable only for this worker's future processes.
@@ -173,6 +186,7 @@ impl Worker {
         let mut env = self.env.clone();
         env.push((key.into(), value.into()));
         Worker {
+            trace_theorems: self.trace_theorems.clone(),
             argv: self.argv.clone(),
             cwd: self.cwd.clone(),
             env,

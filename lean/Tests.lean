@@ -15,6 +15,7 @@ import Tests.TheoremAdapter
 import Tests.RoundTrip
 import Tests.Relators
 import Tests.Codecs
+import Tests.TraceAdapter
 import Tests.MutateGen
 import Tests.AutoClassify
 
@@ -176,7 +177,7 @@ run_meta do
   let mut count : Nat := 0
   let mut totals : Nat := 0
   for mod in [`Metatheory, `Diffo.Relators, `Diffo.Message, `Diffo.Codecs, `Diffo.MutateGen,
-      `Diffo.AuditHints, `Diffo.AutoClassify, `Tests.Relators, `Tests.Codecs, `Tests.MutateGen,
+      `Diffo.TraceAdapter, `Tests.TraceAdapter, `Diffo.AuditHints, `Diffo.AutoClassify, `Tests.Relators, `Tests.Codecs, `Tests.MutateGen,
       `Tests.AutoClassify] do
     let some idx := env.getModuleIdx? mod | throwError "missing module {mod}"
     for name in env.header.moduleData[idx.toNat]!.constNames do

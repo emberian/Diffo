@@ -399,7 +399,7 @@ checksum = "52560adf09603e58c9a7ee1fe1dcb95a16927b17c127f0ac02d6e768a0e25bc1"
 
 [[package]]
 name = "diffo-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "diffo-core",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "diffo-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "num-bigint",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "diffo-fuzz"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "diffo-core",
  "libafl",

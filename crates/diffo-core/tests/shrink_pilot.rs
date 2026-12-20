@@ -222,10 +222,7 @@ fn the_zero_slice_step_row_shrinks_to_the_recorded_witness() {
 
     let value = row.value.expect("the finding row carries its value");
     let mut shrinker = Shrinker::new(value, &FIELDS, &OPTIONAL).expect("a slice record");
-    loop {
-        let Some(candidate) = shrinker.next_candidate() else {
-            break;
-        };
+    while let Some(candidate) = shrinker.next_candidate() {
         let kept = keeps_the_signature(
             &mut generator,
             &mut original,

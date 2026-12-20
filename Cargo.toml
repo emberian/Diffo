@@ -4,14 +4,14 @@ members = ["crates/diffo-core", "crates/diffo-fuzz", "crates/diffo-cli"]
 exclude = ["crates/diffo-target-coverage", "crates/diffo-input-coverage", "targets/lean-svm-sbpf/rust-driver"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/pae-labs/Diffo"
 readme = "README.md"
 
 [workspace.dependencies]
-diffo-core = { path = "crates/diffo-core", version = "0.2.0" }
-diffo-fuzz = { path = "crates/diffo-fuzz", version = "0.2.0" }
+diffo-core = { path = "crates/diffo-core", version = "0.3.0" }
+diffo-fuzz = { path = "crates/diffo-fuzz", version = "0.3.0" }
 # Pinned: 0.16 needs rustc 1.93.1; this workspace builds on 1.92.
 libafl = { version = "=0.15.4", features = ["prelude"] }

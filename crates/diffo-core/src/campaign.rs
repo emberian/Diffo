@@ -43,13 +43,14 @@ use crate::classify::{self, Classification, ClassifyError, Role, Verdict};
 use crate::config::Policy;
 use crate::message::{
     Answer, Description, GeneratorRequest, Holds, QAnswer, Request, Restriction, RestrictionKind,
+    Trace, TraceAnswer, TraceChecks, Verdict as QVerdict,
 };
 use crate::process::{Failure, Worker};
 use crate::record::{
     Batch, Classified, Incident, IncidentRow, Omission, Omitted, Source, Timings, WorkerAnswer,
     to_pilot_line,
 };
-use crate::shrink::{Outcome, Shrinker};
+use crate::shrink::{shrink_trace, shrink_value};
 use crate::value::Value;
 
 /// Inputs per generate batch, as the pilot draws them.
@@ -519,7 +520,10 @@ impl Summary {
             };
             let entry = self.findings.entry(class.to_string()).or_default();
             entry.count += 1;
-            let rank = size_rank(&classified.value);
+            let mut rank = size_rank(&classified.value);
+            if let Some(steps) = classified.classification.trace.initial_steps {
+                rank.magnitude = steps.into();
+            }
             if entry.smallest.as_ref().is_none_or(|(best, _)| rank < *best) {
                 entry.smallest = Some((rank, classified.clone()));
             }
@@ -830,7 +834,7 @@ impl Observation {
 /// stopping of a side that sent an answer the classifier refuses.
 pub enum Observed {
     /// A full four-case observation.
-    Classified(Observation),
+    Classified(Box<Observation>),
     /// The original refused the input at a limit that is not compared: a
     /// budget we chose, or a documented precondition its driver checks.
     /// `omission` is the row's reason.
@@ -867,76 +871,160 @@ pub(crate) fn observe_input(
 ) -> Observed {
     let mut deadline = Instant::now() + input_timeout;
     let mut timings = Vec::new();
-    let run = Request::Run { theorem, value };
-    let original_answer: Answer = match call(
-        original,
-        run,
-        "driver",
-        "driver",
-        WorkerAnswer::Run,
-        &mut deadline,
-        &mut timings,
-    ) {
-        Ok(answer) => answer,
-        Err(CallFailure::Spawn(source)) => {
-            return Observed::Spawn {
-                role: "driver",
-                source,
-            };
-        }
-        Err(CallFailure::Incident(incident)) => {
+    let trace = original.trace_theorems().contains(theorem);
+    let count = if trace {
+        let Some(input) = Trace::parse(value) else {
             return Observed::Incident {
-                incident,
-                timing_ns: timings_into(timings),
+                incident: Incident::failure("input", "invalid_trace"),
+                timing_ns: Timings::new(),
             };
-        }
-    };
-    if let Err(error) = classify::outcome(&Role::Driver, &original_answer, unit, policy) {
-        original.stop();
-        return classification_incident("driver", error, timings);
-    }
-    if let Some(omission) = Omission::of_driver(&original_answer) {
-        // Not compared, so the Lean side is not asked.
-        return Observed::DriverOmitted {
-            original: original_answer,
-            omission,
-            timing_ns: timings_into(timings),
         };
-    }
-    let lean_answer: Answer = match call(
-        lean,
-        run,
-        "lean",
-        "lean",
-        WorkerAnswer::Run,
-        &mut deadline,
-        &mut timings,
-    ) {
-        Ok(answer) => answer,
-        Err(CallFailure::Spawn(source)) => {
-            return Observed::Spawn {
-                role: "lean",
-                source,
-            };
-        }
-        Err(CallFailure::Incident(incident)) => {
-            return Observed::Incident {
-                incident,
-                timing_ns: timings_into(timings),
-            };
-        }
+        input.steps.len()
+    } else {
+        1
     };
-    if let Err(error) = classify::outcome(&Role::Lean, &lean_answer, unit, policy) {
-        lean.stop();
-        return classification_incident("lean", error, timings);
-    }
-    let q: Option<QAnswer> = if !matches!(original_answer, Answer::Rejected(_))
-        && !matches!(lean_answer, Answer::Rejected(_))
-    {
+
+    // Both protocols share deadlines, omission, quarantine and the acceptance
+    // table. A stateless request has a single answer and no trace metadata.
+    let mut run = |worker: &mut Worker, role: Role| -> Result<Vec<Answer>, Observed> {
+        let label = if role == Role::Driver {
+            "driver"
+        } else {
+            "lean"
+        };
+        let result = if trace {
+            call::<TraceAnswer>(
+                worker,
+                Request::RunTrace { theorem, value },
+                label,
+                label,
+                WorkerAnswer::Run,
+                &mut deadline,
+                &mut timings,
+            )
+            .and_then(|answer| {
+                if answer.complete(count) {
+                    Ok(answer.steps)
+                } else {
+                    worker.stop();
+                    Err(CallFailure::Incident(Incident::malformed_run(label)))
+                }
+            })
+        } else {
+            call::<Answer>(
+                worker,
+                Request::Run { theorem, value },
+                label,
+                label,
+                WorkerAnswer::Run,
+                &mut deadline,
+                &mut timings,
+            )
+            .map(|answer| vec![answer])
+        };
+        let answers = result.map_err(|e| e.observed(label, std::mem::take(&mut timings)))?;
+        for answer in &answers {
+            if let Err(error) = classify::outcome(&role, answer, unit, policy) {
+                worker.stop();
+                return Err(classification_incident(
+                    label,
+                    error,
+                    std::mem::take(&mut timings),
+                ));
+            }
+        }
+        if role == Role::Driver
+            && let Some(omission) = Omission::of_driver(&answers[0])
+        {
+            return Err(Observed::DriverOmitted {
+                original: answers[0].clone(),
+                omission,
+                timing_ns: timings_into(std::mem::take(&mut timings)),
+            });
+        }
+        Ok(answers)
+    };
+    let originals = match run(original, Role::Driver) {
+        Ok(answers) => answers,
+        Err(observed) => return observed,
+    };
+    let models = match run(lean, Role::Lean) {
+        Ok(answers) => answers,
+        Err(observed) => return observed,
+    };
+
+    // Check all covered steps through the first unequal pair. Even an
+    // agreeing prefix can contain a failed assertion on equal observations.
+    let mut index = originals
+        .iter()
+        .zip(&models)
+        .position(|(a, b)| a != b || matches!(a, Answer::Rejected(_)))
+        .unwrap_or(count - 1);
+    let rejected = matches!(originals[index], Answer::Rejected(_))
+        || matches!(models[index], Answer::Rejected(_));
+    let covered = index + usize::from(!rejected);
+    let mut checks = Vec::new();
+    let q = if covered == 0 {
+        None
+    } else if trace {
+        let request = Request::CheckTraceQ {
+            theorem,
+            value,
+            outputs: &originals[..covered],
+        };
+        checks = match call::<TraceChecks>(
+            lean,
+            request,
+            "check_trace_q",
+            "lean",
+            WorkerAnswer::Q,
+            &mut deadline,
+            &mut timings,
+        ) {
+            Ok(answer) if answer.checks.len() == covered => answer.checks,
+            Ok(_) => {
+                lean.stop();
+                return Observed::Incident {
+                    incident: Incident::malformed_q("lean"),
+                    timing_ns: timings_into(timings),
+                };
+            }
+            Err(e) => return e.observed("lean", timings),
+        };
+        for (i, check) in checks.iter().enumerate() {
+            if let Some(check) = check {
+                if originals[i] == models[i] && check.original != check.model {
+                    lean.stop();
+                    return Observed::Incident {
+                        incident: Incident::malformed_q("lean"),
+                        timing_ns: timings_into(timings),
+                    };
+                }
+                if !check.original {
+                    index = i;
+                    break;
+                }
+            }
+        }
+        checks.get(index).map(|check| match check {
+            None => QAnswer {
+                q: QVerdict::Unchecked,
+                why: Some("no_theorem".into()),
+            },
+            Some(c) => QAnswer {
+                q: if c.original {
+                    QVerdict::Holds
+                } else {
+                    QVerdict::Fails
+                },
+                why: None,
+            },
+        })
+    } else {
         let check = Request::CheckQ {
             theorem,
             value,
-            output: &original_answer,
+            output: &originals[0],
         };
         match call(
             lean,
@@ -948,48 +1036,43 @@ pub(crate) fn observe_input(
             &mut timings,
         ) {
             Ok(q) => Some(q),
-            Err(CallFailure::Spawn(source)) => {
-                return Observed::Spawn {
-                    role: "lean",
-                    source,
-                };
-            }
-            Err(CallFailure::Incident(incident)) => {
-                return Observed::Incident {
-                    incident,
-                    timing_ns: timings_into(timings),
-                };
-            }
+            Err(e) => return e.observed("lean", timings),
         }
-    } else {
-        None
     };
-    match classify::classify(&original_answer, &lean_answer, q.as_ref(), policy, unit) {
-        Ok(classification) => Observed::Classified(Observation {
-            value: value.clone(),
+    let original_answer = originals.into_iter().nth(index).expect("compared step");
+    let lean_answer = models.into_iter().nth(index).expect("compared step");
+    if let Some(omission) = Omission::of_driver(&original_answer) {
+        return Observed::DriverOmitted {
             original: original_answer,
-            lean: lean_answer,
-            q,
+            omission,
             timing_ns: timings_into(timings),
-            classification,
-        }),
-        Err(error) => {
-            // A classification failure names the side that sent the answer;
-            // the pilot closes that endpoint (the next request starts a
-            // fresh process).
-            match error.role() {
-                Some(Role::Driver) => {
-                    original.stop();
-                    classification_incident("driver", error, timings)
-                }
-                Some(Role::Lean) => {
-                    lean.stop();
-                    classification_incident("lean", error, timings)
-                }
-                // Caller errors: the runner never classifies a budget
-                // answer, and never hands Q a cell it does not belong to.
-                None => unreachable!("a caller error is not an incident: {error}"),
-            }
+        };
+    }
+    let mut classification =
+        classify::classify(&original_answer, &lean_answer, q.as_ref(), policy, unit).expect(
+            "validated outcomes, omitted driver refusals and checked Q exactly on covered inputs",
+        );
+    if trace {
+        classification.record_trace(index, count, checks.get(index).copied().flatten());
+    }
+    Observed::Classified(Box::new(Observation {
+        value: value.clone(),
+        original: original_answer,
+        lean: lean_answer,
+        q,
+        timing_ns: timings_into(timings),
+        classification,
+    }))
+}
+
+impl CallFailure {
+    fn observed(self, role: &'static str, timings: Vec<(String, u64)>) -> Observed {
+        match self {
+            Self::Spawn(source) => Observed::Spawn { role, source },
+            Self::Incident(incident) => Observed::Incident {
+                incident,
+                timing_ns: timings_into(timings),
+            },
         }
     }
 }
@@ -1010,7 +1093,7 @@ fn classification_incident(
 enum Predicate {
     /// Kept: the candidate reproduces the finding's signature, and here is
     /// its observation row for the witness.
-    Keep(Observation),
+    Keep(Box<Observation>),
     /// Not kept, nothing happened.
     Reject,
     /// A worker or classification failure: the whole shrink aborts.
@@ -1343,10 +1426,17 @@ impl<'a> Campaign<'a> {
         };
         let id = row.id;
         let value = row.value.clone();
-        let signature = (row.classification.finding_class.clone(), row.q.clone());
+        let signature = (
+            row.classification.finding_class.clone(),
+            row.q.clone(),
+            row.classification.trace.model_q,
+        );
         let is_setup_rejection = row.classification.verdict == Verdict::CoveredSetupRejection;
-        let setup_witness =
-            is_setup_rejection.then(|| serde_json::to_value(row).expect("a row serializes"));
+        let setup_witness = is_setup_rejection.then(|| {
+            let mut witness = row.clone();
+            witness.classification.trace.minimized_steps = row.classification.trace.initial_steps;
+            serde_json::to_value(witness).expect("a row serializes")
+        });
         entry.smallest_observed_id = Some(id);
         if let Some(witness) = setup_witness {
             // The original refused the input at setup: no public output
@@ -1411,68 +1501,57 @@ impl<'a> Campaign<'a> {
                 return Ok(());
             }
         }
-        let field_names: Vec<String> = match &value {
-            Value::Record(record_fields) => record_fields
-                .iter()
-                .map(|(name, _)| name.to_string())
-                .collect(),
-            _ => Vec::new(),
-        };
-        let fields: Vec<&str> = field_names.iter().map(String::as_str).collect();
-        let optional: Vec<&str> = field_names
-            .iter()
-            .filter(|name| self.none_fields.contains(*name))
-            .map(String::as_str)
-            .collect();
-        let mut shrinker =
-            Shrinker::new(value, &fields, &optional).expect("the fields are the record's own");
-        let mut incidents = Vec::new();
-        let mut accepted: Option<(Value, Observation)> = None;
-        // The pilot counts an attempt only from the point its workers see a
-        // candidate (its try_atom returns before `attempts += 1` for a
-        // gated candidate), so the reported count is kept here; the
-        // shrinker's own count stays internal.
+        let mut accepted = None;
         let mut attempts = 0u64;
-        loop {
-            let Some(candidate) = shrinker.next_candidate() else {
-                break;
-            };
-            // The input-gate half of the pilot's candidate gate is not
-            // ported; the quarantine half stays (module note).
+        let trace = row.classification.trace;
+        let optional = self.none_fields.clone();
+        let mut replay = |candidate: &Value| -> Result<Option<usize>, Predicate> {
             if self.observer.is_quarantined(candidate) {
-                shrinker.reject();
-                continue;
+                return Ok(None);
             }
             attempts += 1;
             match self.predicate(candidate, &signature, &ids, &original_bits) {
                 Predicate::Keep(observation) => {
-                    accepted = Some((candidate.clone(), observation));
-                    shrinker.accept();
+                    let index = observation.classification.trace.first_divergence_step;
+                    accepted = Some(observation);
+                    Ok(Some(index.unwrap_or(0)))
                 }
-                Predicate::Reject => shrinker.reject(),
-                Predicate::Incident(incident) => {
+                Predicate::Reject => Ok(None),
+                stop => {
                     self.observer.quarantine(candidate);
-                    incidents.push(incident);
-                    shrinker.incident();
+                    Err(stop)
                 }
-                Predicate::Fatal(error) => return Err(error),
             }
-        }
-        let (status, witness) = match shrinker.outcome() {
-            Some(Outcome::Reduced { witness, .. }) => ("reduced", witness),
-            Some(Outcome::Interrupted { witness_so_far, .. }) => ("interrupted", witness_so_far),
-            None => unreachable!("the shrink loop ended without an outcome"),
         };
-        // The witness is the last kept candidate, or the original. A kept
-        // candidate's observation has none of the row's own metadata, while
-        // the pilot's `best` starts as the original row and is returned
-        // untouched when nothing is kept — id, source and batch included.
+        let result = if let Some(first) = trace.first_divergence_step {
+            shrink_trace(
+                Trace::parse(&value).expect("classified trace"),
+                first,
+                replay,
+            )
+        } else {
+            shrink_value(&value, &optional, |v| replay(v).map(|r| r.is_some()))
+        };
+        let (status, incidents) = match result {
+            Ok(_) => ("reduced", vec![]),
+            Err(Predicate::Incident(why)) => ("interrupted", vec![why]),
+            Err(Predicate::Fatal(error)) => return Err(error),
+            Err(_) => unreachable!("only incidents and fatal errors stop reduction"),
+        };
+        // Preserve raw row metadata when no candidate was accepted.
         let witness_json = match accepted {
-            Some((accepted_value, observation)) => {
-                debug_assert_eq!(accepted_value, witness);
+            Some(mut observation) => {
+                let report = &mut observation.classification.trace;
+                report.minimized_steps = report.initial_steps;
+                report.initial_steps = trace.initial_steps;
+                report.initial_first_divergence_step = trace.first_divergence_step;
                 observation.to_value()
             }
-            None => serde_json::to_value(row).expect("a row serializes"),
+            None => {
+                let mut witness = row.clone();
+                witness.classification.trace.minimized_steps = trace.initial_steps;
+                serde_json::to_value(witness).expect("a row serializes")
+            }
         };
         entry.reduction = Some(serde_json::json!({
             "status": status,
@@ -1527,7 +1606,7 @@ impl<'a> Campaign<'a> {
     fn predicate(
         &mut self,
         value: &Value,
-        signature: &(Option<String>, Option<QAnswer>),
+        signature: &(Option<String>, Option<QAnswer>, Option<QVerdict>),
         ids: &BTreeSet<String>,
         original_bits: &BTreeMap<String, bool>,
     ) -> Predicate {
@@ -1582,6 +1661,7 @@ impl<'a> Campaign<'a> {
             Observed::Classified(observation) => {
                 if observation.classification.finding_class == signature.0
                     && observation.q == signature.1
+                    && observation.classification.trace.model_q == signature.2
                 {
                     Predicate::Keep(observation)
                 } else {
@@ -1744,15 +1824,4 @@ fn restriction_json(restriction: &Restriction) -> serde_json::Value {
 /// carries one.
 fn incident_value(incident: Incident) -> serde_json::Value {
     serde_json::to_value(incident).expect("an incident serializes")
-}
-
-impl ClassifyError {
-    /// The side the error names, when it names one.
-    fn role(&self) -> Option<Role> {
-        match self {
-            ClassifyError::UnexpectedAnswer { role, .. } => Some(*role),
-            ClassifyError::UnexpectedQReply => Some(Role::Lean),
-            ClassifyError::Omitted | ClassifyError::QOutsideAcceptedCell => None,
-        }
-    }
 }

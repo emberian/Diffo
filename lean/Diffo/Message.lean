@@ -290,4 +290,13 @@ def encodeFields : List (String × Value) → List (String × Json)
   | (key, v) :: rest => (key, encode v) :: encodeFields rest
 end
 
+/-- The trace envelope is a tagged record. Steps stay raw until reached,
+so a later type rejection cannot erase earlier observations. -/
+def traceInput (v : Value) : Protocol (Value × List Value) := do
+  let .record fields := v | throw "expected trace record"
+  let some (_, init) := fields.find? (·.1 == "init") | throw "missing init"
+  let some (_, .list ops) := fields.find? (·.1 == "steps") | throw "expected steps list"
+  unless fields.length == 2 && !ops.isEmpty do throw "expected init and nonempty steps"
+  return (init, ops)
+
 end Diffo

@@ -1,0 +1,22 @@
+[original]
+repo = "https://github.com/anza-xyz/agave.git"
+commit = "a203300045b405f86c9c84308b2eae76af69ac3b"
+checkout = "vendor/program-runtime"
+build = "./build.sh"
+run = ["rust-driver/target/release/account-driver"]
+
+[lean]
+repo = "https://github.com/aeyakovenko/lean-svm.git"
+commit = "b3780e3da49655e275412826ab3afdefbda2ae26"
+cwd = "lean-adapter"
+build = "./build.sh"
+adapter_build = "lake build diffo-adapter"
+run = ["lean-adapter/.lake/build/bin/diffo-adapter"]
+
+[generators]
+primary = ["python3", "-B", "generator.py"]
+
+[[unit]]
+name = "account"
+theorem = "AccountTrace.step_spec"
+trace = true

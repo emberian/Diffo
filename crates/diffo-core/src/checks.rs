@@ -54,6 +54,9 @@
 //!    skipped. A worker failure counts as not detected. The check
 //!    requires at least one counted error and at least
 //!    `ceil(required × counted)` detections.
+//!    Trace units additionally require 95% detection per theorem, a change
+//!    beyond step zero with unchanged singleton controls, and evidence
+//!    that each baseline actually depends on earlier transitions.
 //!
 //! # Restriction confirmation and `submit`
 //!
@@ -96,7 +99,7 @@ use crate::classify::{self, Role};
 use crate::config::Policy;
 use crate::message::{
     Answer, DescribeError, Description, GeneratorRequest, Holds, Request, Restriction,
-    RestrictionKind, Samples,
+    RestrictionKind, Samples, Trace, TraceAnswer, TraceChecks,
 };
 use crate::process::{Failure, Worker};
 use crate::record::{
@@ -368,6 +371,8 @@ impl AdapterFixtures {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlantedRewrite {
+    /// Limit the detection credit and denominator to this theorem.
+    pub theorem: Option<String>,
     pub name: String,
     pub file: String,
     pub find: String,
@@ -377,6 +382,8 @@ pub struct PlantedRewrite {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlantedDispatch {
+    /// Limit the detection credit and denominator to this theorem.
+    pub theorem: Option<String>,
     pub name: String,
     pub mutant_id: u64,
 }
@@ -476,6 +483,7 @@ impl Probe {
 enum Reply {
     Echo(serde_json::Value),
     Run(Answer),
+    Trace(TraceAnswer, Option<TraceChecks>),
 }
 
 impl Reply {
@@ -483,16 +491,78 @@ impl Reply {
         match self {
             Reply::Echo(value) => value.to_string(),
             Reply::Run(answer) => to_pilot_line(answer),
+            Reply::Trace(run, checks) => to_pilot_line(&(run, checks)),
         }
     }
 }
 
-fn send(worker: &mut Worker, probe: &Probe, timeout: Duration) -> Result<Reply, Failure> {
+fn send(
+    worker: &mut Worker,
+    probe: &Probe,
+    role: &str,
+    timeout: Duration,
+) -> Result<Reply, Failure> {
     match probe {
         Probe::Echo(value) => {
             let request = serde_json::json!({"op": "echo", "value": value});
             let reply: serde_json::Value = worker.request(&request, timeout)?;
             Ok(Reply::Echo(reply))
+        }
+        Probe::Run { theorem, value } if worker.trace_theorems().contains(theorem) => {
+            let invalid = || {
+                Failure::Incident(crate::process::Incident::Malformed(
+                    "invalid trace reply".into(),
+                ))
+            };
+            let input = Trace::parse(value).ok_or_else(invalid)?;
+            let run: TraceAnswer =
+                worker.request(&Request::RunTrace { theorem, value }, timeout)?;
+            if !run.complete(input.steps.len()) {
+                return Err(invalid());
+            }
+            let mut covered = run.steps.len();
+            if let Some(Answer::Rejected(why)) = run.steps.last() {
+                if !matches!(
+                    (role, why.as_str()),
+                    ("lean", "type" | "precondition")
+                        | ("driver", "setup" | "precondition" | "budget")
+                ) {
+                    return Err(invalid());
+                }
+                covered -= 1;
+            }
+            for answer in &run.steps[..covered] {
+                if let Answer::Error(msg) = answer
+                    && !msg
+                        .split_once(": ")
+                        .is_some_and(|(name, _)| crate::config::is_identifier(name))
+                {
+                    return Err(invalid());
+                }
+            }
+            let checks = if role == "lean" && covered > 0 {
+                let checks: TraceChecks = worker.request(
+                    &Request::CheckTraceQ {
+                        theorem,
+                        value,
+                        outputs: &run.steps[..covered],
+                    },
+                    timeout,
+                )?;
+                if checks.checks.len() != covered
+                    || checks
+                        .checks
+                        .iter()
+                        .flatten()
+                        .any(|c| c.original != c.model)
+                {
+                    return Err(invalid());
+                }
+                Some(checks)
+            } else {
+                None
+            };
+            Ok(Reply::Trace(run, checks))
         }
         Probe::Run { theorem, value } => {
             let request = Request::Run { theorem, value };
@@ -512,7 +582,7 @@ fn ask(
     label: &str,
     timeout: Duration,
 ) -> Result<Result<Reply, String>, ChecksError> {
-    match send(worker, probe, timeout) {
+    match send(worker, probe, role, timeout) {
         Ok(reply) => Ok(Ok(reply)),
         Err(Failure::Spawn(source)) => Err(ChecksError::Spawn {
             role: role.to_string(),
@@ -587,7 +657,7 @@ pub fn check_adapter(
     // Checks 2, 3 and 4 share one battery of run probes: the fixtures',
     // then the uncited probes, when any exist; otherwise the echo battery
     // stands in. Check 3 reads only the first `fixtures.len()` replies.
-    let run_probes: Vec<Probe> = match &fixtures {
+    let mut run_probes: Vec<Probe> = match &fixtures {
         Some(fixtures) if !fixtures.fixtures.is_empty() || !fixtures.probes.is_empty() => fixtures
             .fixtures
             .iter()
@@ -602,6 +672,39 @@ pub fn check_adapter(
             .map(|v| Probe::Echo(v.clone()))
             .collect(),
     };
+    // Run each operation alone as a control. A changed singleton or a
+    // changed first reply disqualifies a mutant as evidence of persistence.
+    let controls: Vec<_> = run_probes
+        .iter()
+        .flat_map(|probe| {
+            let Probe::Run { theorem, value } = probe else {
+                return vec![];
+            };
+            if !lean.trace_theorems().contains(theorem) {
+                return vec![];
+            }
+            let Some(trace) = Trace::parse(value) else {
+                return vec![];
+            };
+            if trace.steps.len() < 2 {
+                return vec![];
+            }
+            trace
+                .steps
+                .iter()
+                .map(|op| Probe::Run {
+                    theorem: theorem.clone(),
+                    value: Trace {
+                        init: trace.init,
+                        steps: std::slice::from_ref(op),
+                    }
+                    .value(),
+                })
+                .collect()
+        })
+        .collect();
+    let control_start = run_probes.len();
+    run_probes.extend(controls);
     let fixtures_run = fixtures
         .as_ref()
         .is_some_and(|f| !f.fixtures.is_empty() || !f.probes.is_empty());
@@ -619,6 +722,56 @@ pub fn check_adapter(
     // Check 4: the mutants, against the adapter's unmutated baseline: the
     // target's own planted errors when it supplies them, otherwise the
     // built-in rewrites of the adapter source.
+    let trace = !lean.trace_theorems().is_empty();
+    if trace && baselines.complete {
+        // The unmutated workers must themselves expose dependence on a
+        // previous operation. A mutant that merely counts steps cannot
+        // qualify two adapters which reset the machine on every operation.
+        for (role, answers) in [("driver", &baselines.driver), ("lean", &baselines.lean)] {
+            let mut missing = lean.trace_theorems().clone();
+            let mut controls = answers[control_start..].iter();
+            for (probe, answer) in run_probes[..control_start].iter().zip(answers) {
+                let (Probe::Run { theorem, value }, Reply::Trace(run, _)) = (probe, answer) else {
+                    continue;
+                };
+                let n = Trace::parse(value).expect("validated trace").steps.len();
+                if n < 2 {
+                    continue;
+                }
+                for (i, control) in controls.by_ref().take(n).enumerate() {
+                    if let (Some(observed), Reply::Trace(single, _)) = (run.steps.get(i), control) {
+                        if i == 0 && observed != &single.steps[0] {
+                            outcomes.push(CheckOutcome::new(
+                                "2 trace prefix",
+                                CheckVerdict::Fail,
+                                format!("{role} {theorem}: first observation depends on suffix"),
+                            ));
+                            return Ok(());
+                        }
+                        if i > 0 && observed != &single.steps[0] {
+                            missing.remove(theorem);
+                        }
+                    }
+                }
+            }
+            if !missing.is_empty() {
+                outcomes.push(CheckOutcome::new(
+                    "2 state persistence",
+                    CheckVerdict::Fail,
+                    format!("{role} has no history-dependent probe for {missing:?}"),
+                ));
+                return Ok(());
+            }
+        }
+    }
+    if trace && (planted_errors.is_none() || !baselines.complete) {
+        outcomes.push(CheckOutcome::new(
+            "4 mutants",
+            CheckVerdict::Fail,
+            "trace units need a complete baseline and planted errors",
+        ));
+        return Ok(());
+    }
     outcomes.push(match &planted_errors {
         Some(planted) => planted_outcome(
             planted,
@@ -662,7 +815,9 @@ fn codec_outcome(
             let bad = match &reply {
                 Reply::Echo(reply) if *reply == expected => None,
                 Reply::Echo(reply) => Some(format!("expected {expected}, received {reply}")),
-                Reply::Run(_) => Some("replied to echo with a run answer".to_string()),
+                Reply::Run(_) | Reply::Trace(..) => {
+                    Some("replied to echo with a run answer".to_string())
+                }
             };
             if let Some(why) = bad {
                 return Ok(CheckOutcome::new(
@@ -854,14 +1009,7 @@ fn examples_outcome(
     }
     for (index, fixture) in fixtures.fixtures.iter().enumerate() {
         for (role, replies) in [("driver", &baselines.driver), ("lean", &baselines.lean)] {
-            let Reply::Run(answer) = &replies[index] else {
-                return CheckOutcome::new(
-                    "3 upstream examples",
-                    CheckVerdict::Fail,
-                    format!("{} on {role}: echo reply in a run battery", fixture.source),
-                );
-            };
-            if let Err(why) = check_answer(fixture, answer) {
+            if let Err(why) = check_fixture(fixture, &replies[index]) {
                 return CheckOutcome::new(
                     "3 upstream examples",
                     CheckVerdict::Fail,
@@ -910,11 +1058,7 @@ pub fn check_driver_examples(
         return fail(why);
     }
     for fixture in &fixtures.fixtures {
-        let request = Request::Run {
-            theorem: &fixture.theorem,
-            value: &fixture.value,
-        };
-        let answer = match original.request(&request, timeout) {
+        let answer = match send(original, &Probe::from_fixture(fixture), "driver", timeout) {
             Ok(answer) => answer,
             Err(Failure::Incident(incident)) => {
                 return fail(format!("{}: {incident}", fixture.source));
@@ -926,7 +1070,7 @@ pub fn check_driver_examples(
                 });
             }
         };
-        if let Err(why) = check_answer(fixture, &answer) {
+        if let Err(why) = check_fixture(fixture, &answer) {
             return fail(format!("{}: {why}", fixture.source));
         }
     }
@@ -970,6 +1114,29 @@ fn verify_quote(fixture: &Fixture, checkout: &Path, test_root: &str) -> Result<(
 }
 
 /// The pilot's `Example.check`, on the core's typed answer.
+fn check_fixture(fixture: &Fixture, reply: &Reply) -> Result<(), String> {
+    match reply {
+        Reply::Run(answer) => check_answer(fixture, answer),
+        Reply::Trace(run, _) => {
+            let Some((&index, path)) = fixture.path.split_first() else {
+                return Err("a trace fixture path must begin with a step index".into());
+            };
+            let answer = run
+                .steps
+                .get(index)
+                .ok_or("trace fixture step out of range")?;
+            check_answer(
+                &Fixture {
+                    path: path.to_vec(),
+                    ..fixture.clone()
+                },
+                answer,
+            )
+        }
+        Reply::Echo(_) => Err("echo reply in run battery".into()),
+    }
+}
+
 fn check_answer(fixture: &Fixture, answer: &Answer) -> Result<(), String> {
     match answer {
         Answer::Error(text) if fixture.error && fixture.path.is_empty() => {
@@ -1193,7 +1360,7 @@ fn mutants_outcome(
         }
         .step(source, name, text.replace(find, replace), lean);
         match &step {
-            Ok(Step::Detected) => {
+            Ok(Step::Detected(_)) => {
                 detected += 1;
                 detail.push(format!("{name}: detected"));
             }
@@ -1313,7 +1480,11 @@ fn planted_outcome(
         .any(|e| matches!(e, PlantedError::SourceRewrite(_)));
     if needs_build && adapter_build.is_none() {
         return Ok(outcome(
-            CheckVerdict::Skip,
+            if lean.trace_theorems().is_empty() {
+                CheckVerdict::Skip
+            } else {
+                CheckVerdict::Fail
+            },
             "the manifest names no adapter_build".into(),
         ));
     }
@@ -1349,10 +1520,23 @@ fn planted_outcome(
     let mut counted = 0;
     let mut detected = 0;
     let mut applied = false;
+    let required = if lean.trace_theorems().is_empty() {
+        planted.required
+    } else {
+        planted.required.max(0.95)
+    };
+    let mut evidence: BTreeMap<_, _> = lean
+        .trace_theorems()
+        .iter()
+        .cloned()
+        .map(|t| (t, (0usize, 0usize, false)))
+        .collect();
     let mut detail = Vec::new();
     for error in &planted.errors {
         let (name, step) = match error {
-            PlantedError::EnvDispatch(PlantedDispatch { name, mutant_id }) => {
+            PlantedError::EnvDispatch(PlantedDispatch {
+                name, mutant_id, ..
+            }) => {
                 let mut mutant_worker =
                     lean.fork_with_env("DIFFO_MUTANT_ID", mutant_id.to_string());
                 let res = run.battery(&mut mutant_worker);
@@ -1364,6 +1548,7 @@ fn planted_outcome(
                 file,
                 find,
                 replace,
+                ..
             }) => {
                 let root = root.as_ref().expect("needs_build resolved root");
                 let relative = Path::new(file);
@@ -1433,8 +1618,30 @@ fn planted_outcome(
                 (name, step)
             }
         };
-        let status = match step? {
-            Step::Detected => {
+        let step = step?;
+        let scope = match error {
+            PlantedError::EnvDispatch(e) => &e.theorem,
+            PlantedError::SourceRewrite(e) => &e.theorem,
+        };
+        if !matches!(step, Step::BuildFailed | Step::BuildTimeout) {
+            for (theorem, (total, found, delayed)) in &mut evidence {
+                if scope.as_ref().is_some_and(|s| s != theorem) {
+                    continue;
+                }
+                *total += 1;
+                if let Step::Detected(changes) = &step
+                    && let Some(index) = changes.get(theorem)
+                {
+                    *found += 1;
+                    if *index > 0 {
+                        *delayed = true;
+                        detail.push(format!("{name}: {theorem} first changed at step {index}, singleton controls unchanged"));
+                    }
+                }
+            }
+        }
+        let status = match step {
+            Step::Detected(_) => {
                 counted += 1;
                 detected += 1;
                 "detected".into()
@@ -1454,16 +1661,24 @@ fn planted_outcome(
     }
     let mut summary = format!(
         "{detected} of {counted} counted errors detected (required {}): {}",
-        planted.required,
+        required,
         detail.join("; ")
     );
     // Comparing the fractions avoids rounding an exact threshold upward
     // when `required * counted` is slightly above an integer in binary.
-    let mut verdict = if counted > 0 && (detected as f64) / (counted as f64) >= planted.required {
+    let mut verdict = if counted > 0 && (detected as f64) / (counted as f64) >= required {
         CheckVerdict::Pass
     } else {
         CheckVerdict::Fail
     };
+    for (theorem, (total, found, delayed)) in evidence {
+        summary.push_str(&format!(
+            "; {theorem}: {found}/{total} trace mutants, multi-step detection: {delayed}"
+        ));
+        if !delayed || total == 0 || (found as f64) / (total as f64) < required {
+            verdict = CheckVerdict::Fail;
+        }
+    }
     for (path, text) in &originals {
         if let Err(why) = RestoreGuard::verify(path, text) {
             summary.push_str(&format!(
@@ -1527,10 +1742,36 @@ impl MutationRun<'_> {
 
     fn battery(&self, lean: &mut Worker) -> Result<Step, ChecksError> {
         let mut differed = false;
+        let mut changes = BTreeMap::<String, usize>::new();
         for (probe, before) in self.probes.iter().zip(self.baseline) {
-            match send(lean, probe, self.timeout) {
+            match send(lean, probe, "lean", self.timeout) {
                 Ok(reply) => {
-                    differed |= reply.line() != before.line();
+                    if let (
+                        Probe::Run { theorem, .. },
+                        Reply::Trace(prior, q1),
+                        Reply::Trace(after, q2),
+                    ) = (probe, before, &reply)
+                    {
+                        // Compare decoded semantics, never field order or diagnostics.
+                        let check = |q: &Option<TraceChecks>, i: usize| {
+                            q.as_ref().and_then(|r| r.checks.get(i)).copied()
+                        };
+                        let first = prior
+                            .steps
+                            .iter()
+                            .zip(&after.steps)
+                            .enumerate()
+                            .position(|(i, (a, b))| a != b || check(q1, i) != check(q2, i));
+                        if let Some(i) = first {
+                            differed = true;
+                            changes
+                                .entry(theorem.clone())
+                                .and_modify(|k| *k = (*k).min(i))
+                                .or_insert(i);
+                        }
+                    } else {
+                        differed |= reply.line() != before.line();
+                    }
                     // The pilot stops at the first change. For supplied
                     // errors, a later worker failure still cancels detection.
                     if differed && self.pilot {
@@ -1548,7 +1789,7 @@ impl MutationRun<'_> {
             }
         }
         Ok(if differed {
-            Step::Detected
+            Step::Detected(changes)
         } else {
             Step::Unchanged
         })
@@ -1558,7 +1799,7 @@ impl MutationRun<'_> {
 /// One mutant step's outcome, decided before the verified restore.
 enum Step {
     /// The battery answered differently: the mutant was detected.
-    Detected,
+    Detected(BTreeMap<String, usize>),
     /// Every battery answer was unchanged.
     Unchanged,
     /// A worker incident during the battery, carried as text.
@@ -1881,14 +2122,33 @@ fn confirm_checked(
     }
     let witness = samples.samples.into_iter().next().expect("checked length");
     record["value"] = serde_json::to_value(&witness).expect("a value serializes");
-    let answer: Answer = match original.request(
-        &Request::Run {
-            theorem: unit.theorem,
-            value: &witness,
-        },
-        timeout,
-    ) {
-        Ok(answer) => answer,
+    let probe = Probe::Run {
+        theorem: unit.theorem.to_owned(),
+        value: witness,
+    };
+    let answer = match send(original, &probe, "driver", timeout) {
+        Ok(Reply::Run(answer)) => answer,
+        Ok(Reply::Trace(run, _)) => {
+            for answer in &run.steps {
+                if let Err(error) = classify::outcome(&Role::Driver, answer, unit.name, policy) {
+                    return Ok((record, Some(error.to_string())));
+                }
+            }
+            let index = run
+                .steps
+                .iter()
+                .position(|answer| match answer {
+                    Answer::Ok(value) => restriction
+                        .quote
+                        .as_deref()
+                        .is_some_and(|quote| value_contains_text(value, quote)),
+                    _ => true,
+                })
+                .unwrap_or(run.steps.len() - 1);
+            record["step"] = index.into();
+            run.steps[index].clone()
+        }
+        Ok(Reply::Echo(_)) => unreachable!("requested run"),
         Err(Failure::Spawn(source)) => {
             return Err(ChecksError::Spawn {
                 role: "driver".to_string(),

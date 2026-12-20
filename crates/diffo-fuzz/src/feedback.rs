@@ -215,6 +215,7 @@ mod tests {
                 q: None,
                 timing_ns: Timings::new(),
                 classification: Classification {
+                    trace: Default::default(),
                     cell: Cell::AcceptedCovered,
                     original_kind: original,
                     lean_kind: lean,

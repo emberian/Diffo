@@ -1,0 +1,11 @@
+{
+  "required": 0.95,
+  "errors": [
+    {"name": "lose writable account update", "mutant_id": 1},
+    {"name": "commit read-only slot", "mutant_id": 2},
+    {"name": "ignore program ownership", "mutant_id": 3},
+    {"name": "forget assignment", "mutant_id": 4},
+    {"name": "clear ImmutableOwner tag on credit", "mutant_id": 5},
+    {"name": "admit overflowing credit", "mutant_id": 6}
+  ]
+}

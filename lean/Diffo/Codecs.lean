@@ -276,6 +276,11 @@ def replyOfExcept [ToWire ρ] : Except String ρ → Json
   | .ok v => result (toWire v)
   | .error msg => errorReply msg
 
+/-- One stateful unit. Both operations start from the supplied initial state. -/
+structure TraceHandler where
+  run : Value → Protocol Json
+  checkQ : Value → List Observation → Protocol Json
+
 /-- One unit's Lean worker handlers for `run` and `check_q`. -/
 structure UnitHandler where
   run : Value → Protocol Json
@@ -484,9 +489,10 @@ def adaptDerivedRecord3 [FromWire α₁] [FromWire α₂] [FromWire α₃] [ToWi
     (fun (a₁, a₂, a₃) => runFn a₁ a₂ a₃)
     (some fun (a₁, a₂, a₃) y => checkQFn a₁ a₂ a₃ y)
 
-/-- Handle one JSONL request line (`echo`, `run`, or `check_q`), turning any
+/-- Handle one JSONL request line for a stateless or trace unit, turning any
 `Protocol` error into `{"protocol_error": ...}`. -/
-def handleJsonlLine (units : List (String × UnitHandler)) (line : String) : Json :=
+def handleJsonlLine (units : List (String × UnitHandler)) (line : String)
+    (traces : List (String × TraceHandler) := []) : Json :=
   let step : Protocol Json := do
     let req ← Json.parse line
     let op ← (← req.getObjVal? "op").getStr?
@@ -495,6 +501,13 @@ def handleJsonlLine (units : List (String × UnitHandler)) (line : String) : Jso
       let valJson ← req.getObjVal? "value"
       let v ← decode valJson
       return result v
+    | "run_trace" | "check_trace_q" =>
+      let thm ← (← req.getObjVal? "theorem").getStr?
+      let some (_, handler) := traces.find? (fun (t, _) => t == thm)
+        | throw s!"unknown trace theorem: {thm}"
+      let v ← decode (← req.getObjVal? "value")
+      if op == "run_trace" then handler.run v
+      else handler.checkQ v (← (← (← req.getObjVal? "outputs").getArr?).toList.mapM observation)
     | "run" =>
       let thm ← (← req.getObjVal? "theorem").getStr?
       let some (_, handler) := units.find? (fun (t, _) => t == thm)
@@ -514,7 +527,8 @@ def handleJsonlLine (units : List (String × UnitHandler)) (line : String) : Jso
   | .error why => tagged "protocol_error" (.str why)
 
 /-- Run a persistent line-delimited JSONL Lean worker over `stdin` / `stdout`. -/
-partial def serveJsonl (units : List (String × UnitHandler)) : IO Unit := do
+partial def serveJsonl (units : List (String × UnitHandler))
+    (traces : List (String × TraceHandler) := []) : IO Unit := do
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout
   repeat
@@ -522,7 +536,7 @@ partial def serveJsonl (units : List (String × UnitHandler)) : IO Unit := do
     if line.isEmpty then break
     let trimmed := String.ofList (line.toList.reverse.dropWhile (fun c => c == '\n' || c == '\r')).reverse
     if trimmed.isEmpty then continue
-    let reply := handleJsonlLine units trimmed
+    let reply := handleJsonlLine units trimmed traces
     stdout.putStrLn reply.compress
     stdout.flush
 
